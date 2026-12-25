@@ -746,7 +746,9 @@ fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
     window.open = function() {{ return null; }};
   }}
   const novaStartYoutubeHelper = () => {{
-    if (!incoming.enabled || !/(^|\.)youtube\.com$/i.test(location.hostname) || window.__NOVA_YOUTUBE_SKIP_TIMER__) return;
+    const host = (location.hostname || '').toLowerCase();
+    const allowed = incoming.allowlist.some(domain => host === domain || host.endsWith('.' + domain));
+    if (!incoming.enabled || allowed || !/(^|\.)youtube\.com$/i.test(host) || window.__NOVA_YOUTUBE_SKIP_TIMER__) return;
     let wasAd = false;
     let originalRate = 1;
     const trySkipAd = () => {{
