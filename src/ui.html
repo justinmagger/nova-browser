@@ -60,7 +60,7 @@ button { color: inherit; border: 0; cursor: pointer; }
 .secure-dot { width:8px; height:8px; border-radius:50%; background:#82aaff; box-shadow:0 0 10px rgba(108,158,246,.48); flex:0 0 auto; }
 .address-input { flex:1; min-width:0; outline:0; border:0; background:transparent; color:#e7f0ff; font-size:12px; letter-spacing:.1px; user-select:text; }
 .address-input::placeholder { color:#7186a4; }
-.address-suggestions { display:none; position:absolute; z-index:80; left:0; right:0; top:calc(100% + 7px); padding:5px; border-radius:12px; border:1px solid rgba(143,180,244,.24); background:#101e31; box-shadow:0 13px 35px rgba(0,0,0,.40); max-height:110px; overflow:auto; }
+.address-suggestions { display:none; position:absolute; z-index:80; left:0; right:0; top:auto; bottom:calc(100% - 4px); padding:5px; border-radius:12px; border:1px solid rgba(143,180,244,.24); background:#101e31; box-shadow:0 13px 35px rgba(0,0,0,.40); max-height:110px; overflow:auto; }
 .address-suggestions.open { display:block; }
 .address-suggestion { width:100%; display:flex; align-items:center; gap:9px; text-align:left; padding:8px 10px; border-radius:8px; background:transparent; color:#dce9ff; font-size:11px; }
 .address-suggestion:hover { background:#294365; }
