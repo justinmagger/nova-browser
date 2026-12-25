@@ -148,6 +148,13 @@ window.novaApplyPreferences = function(prefs) {
   document.body.classList.toggle('no-bookmark-icons', !prefs.bookmarkIcons);
   document.body.classList.toggle('no-status', !prefs.showStatus);
 };
+window.novaStatus = function(value) {
+  const status = document.getElementById('status');
+  if (!status) return;
+  const language = document.documentElement.lang || 'en';
+  const dict = NOVA_TRANSLATIONS[language] || NOVA_TRANSLATIONS.en;
+  status.textContent = String(value || dict['chrome.ready'] || 'Ready').replace(/\\s+/g, ' ').slice(0, 100);
+};
 window.novaSync = function(state) {
   if (!state || typeof state !== 'object') return;
   const current = String(state.address || '');
