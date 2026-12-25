@@ -1409,7 +1409,7 @@ fn safe_download_filename(suggested_path: &Path, source_url: &str) -> String {
     let sanitized: String = candidate
         .chars()
         .filter(|character| {
-            !character.is_control() && !matches!(character, '/' | '\\' | '\\0')
+            !character.is_control() && !matches!(character, '/' | '\\' | '\0')
         })
         .take(180)
         .collect();
