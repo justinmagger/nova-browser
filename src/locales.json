@@ -121,7 +121,9 @@
     "settings.shield_native_rules": "Active native WebKit rules",
     "settings.shield_converted_filters": "Filter-list rules converted",
     "settings.shield_turtlecute": "Additional community host list",
-    "settings.shield_turtlecute_desc": "Optional Turtlecute test/host list. Downloaded only when enabled; it has separate CC BY-NC-SA 4.0 terms and is intended for non-commercial use. Restart NOVA after changing this option."
+    "settings.shield_turtlecute_desc": "Optional Turtlecute test/host list. Downloaded only when enabled; it has separate CC BY-NC-SA 4.0 terms and is intended for non-commercial use. Restart NOVA after changing this option.",
+    "settings.block_popups": "Block pop-up windows",
+    "settings.block_popups_desc": "Prevent websites from opening new windows and tabs automatically. Disable this only for sites that need pop-up sign-in or checkout flows."
   },
   "de": {
     "chrome.new_tab": "Neuer Tab",
@@ -245,7 +247,9 @@
     "settings.shield_native_rules": "Aktive native WebKit-Regeln",
     "settings.shield_converted_filters": "Umgesetzte Filterlisten-Regeln",
     "settings.shield_turtlecute": "Zusätzliche Community-Hostliste",
-    "settings.shield_turtlecute_desc": "Optionale Turtlecute-Test-/Hostliste. Sie wird nur bei Aktivierung heruntergeladen und steht unter eigenen CC-BY-NC-SA-4.0-Bedingungen; sie ist für nicht kommerzielle Nutzung vorgesehen. NOVA nach der Änderung neu starten."
+    "settings.shield_turtlecute_desc": "Optionale Turtlecute-Test-/Hostliste. Sie wird nur bei Aktivierung heruntergeladen und steht unter eigenen CC-BY-NC-SA-4.0-Bedingungen; sie ist für nicht kommerzielle Nutzung vorgesehen. NOVA nach der Änderung neu starten.",
+    "settings.block_popups": "Pop-up-Fenster blockieren",
+    "settings.block_popups_desc": "Verhindert, dass Websites automatisch neue Fenster oder Tabs öffnen. Deaktiviere diese Option nur für Websites, die Pop-up-Anmeldungen oder Bezahlvorgänge benötigen."
   },
   "fr": {
     "chrome.new_tab": "Nouvel onglet",
@@ -369,7 +373,9 @@
     "settings.shield_native_rules": "Règles WebKit natives actives",
     "settings.shield_converted_filters": "Règles de listes converties",
     "settings.shield_turtlecute": "Liste communautaire supplémentaire de domaines",
-    "settings.shield_turtlecute_desc": "Liste de test/domaines Turtlecute facultative. Elle n’est téléchargée que si elle est activée ; ses conditions CC BY-NC-SA 4.0 distinctes la réservent à un usage non commercial. Redémarrez NOVA après modification."
+    "settings.shield_turtlecute_desc": "Liste de test/domaines Turtlecute facultative. Elle n’est téléchargée que si elle est activée ; ses conditions CC BY-NC-SA 4.0 distinctes la réservent à un usage non commercial. Redémarrez NOVA après modification.",
+    "settings.block_popups": "Bloquer les fenêtres pop-up",
+    "settings.block_popups_desc": "Empêche les sites d’ouvrir automatiquement de nouvelles fenêtres et de nouveaux onglets. Désactivez cette option uniquement pour les connexions ou paiements qui nécessitent une fenêtre pop-up."
   },
   "es": {
     "chrome.new_tab": "Nueva pestaña",
@@ -493,7 +499,9 @@
     "settings.shield_native_rules": "Reglas nativas de WebKit activas",
     "settings.shield_converted_filters": "Reglas de filtros convertidas",
     "settings.shield_turtlecute": "Lista comunitaria adicional de dominios",
-    "settings.shield_turtlecute_desc": "Lista opcional de prueba/dominios de Turtlecute. Solo se descarga al activarla; tiene condiciones CC BY-NC-SA 4.0 independientes y está destinada a uso no comercial. Reinicia NOVA después de cambiar esta opción."
+    "settings.shield_turtlecute_desc": "Lista opcional de prueba/dominios de Turtlecute. Solo se descarga al activarla; tiene condiciones CC BY-NC-SA 4.0 independientes y está destinada a uso no comercial. Reinicia NOVA después de cambiar esta opción.",
+    "settings.block_popups": "Bloquear ventanas emergentes",
+    "settings.block_popups_desc": "Evita que los sitios abran automáticamente nuevas ventanas y pestañas. Desactiva esta opción solo en sitios que necesiten ventanas emergentes para iniciar sesión o pagar."
   },
   "it": {
     "chrome.new_tab": "Nuova scheda",
@@ -617,7 +625,9 @@
     "settings.shield_native_rules": "Regole WebKit native attive",
     "settings.shield_converted_filters": "Regole dei filtri convertite",
     "settings.shield_turtlecute": "Lista comunitaria aggiuntiva di domini",
-    "settings.shield_turtlecute_desc": "Lista opzionale di prova/domini Turtlecute. Viene scaricata solo quando è attiva; ha termini CC BY-NC-SA 4.0 separati ed è destinata a un uso non commerciale. Riavvia NOVA dopo la modifica."
+    "settings.shield_turtlecute_desc": "Lista opzionale di prova/domini Turtlecute. Viene scaricata solo quando è attiva; ha termini CC BY-NC-SA 4.0 separati ed è destinata a un uso non commerciale. Riavvia NOVA dopo la modifica.",
+    "settings.block_popups": "Blocca finestre pop-up",
+    "settings.block_popups_desc": "Impedisce ai siti di aprire automaticamente nuove finestre e schede. Disattiva questa opzione solo per i siti che richiedono finestre pop-up per accedere o pagare."
   },
   "nl": {
     "chrome.new_tab": "Nieuw tabblad",
@@ -741,7 +751,9 @@
     "settings.shield_native_rules": "Actieve native WebKit-regels",
     "settings.shield_converted_filters": "Omgezette filterlijstregels",
     "settings.shield_turtlecute": "Extra community-domeinenlijst",
-    "settings.shield_turtlecute_desc": "Optionele Turtlecute-test-/domeinenlijst. Deze wordt alleen gedownload wanneer ingeschakeld; er gelden afzonderlijke CC BY-NC-SA 4.0-voorwaarden en de lijst is bedoeld voor niet-commercieel gebruik. Herstart NOVA na wijziging."
+    "settings.shield_turtlecute_desc": "Optionele Turtlecute-test-/domeinenlijst. Deze wordt alleen gedownload wanneer ingeschakeld; er gelden afzonderlijke CC BY-NC-SA 4.0-voorwaarden en de lijst is bedoeld voor niet-commercieel gebruik. Herstart NOVA na wijziging.",
+    "settings.block_popups": "Pop-upvensters blokkeren",
+    "settings.block_popups_desc": "Voorkomt dat websites automatisch nieuwe vensters en tabbladen openen. Schakel dit alleen uit voor websites die pop-upvensters nodig hebben om in te loggen of af te rekenen."
   },
   "pl": {
     "chrome.new_tab": "Nowa karta",
@@ -865,7 +877,9 @@
     "settings.shield_native_rules": "Aktywne natywne reguły WebKit",
     "settings.shield_converted_filters": "Przekonwertowane reguły list filtrów",
     "settings.shield_turtlecute": "Dodatkowa społecznościowa lista domen",
-    "settings.shield_turtlecute_desc": "Opcjonalna lista testowa/domen Turtlecute. Jest pobierana tylko po włączeniu; podlega odrębnym warunkom CC BY-NC-SA 4.0 i jest przeznaczona do użytku niekomercyjnego. Po zmianie uruchom NOVA ponownie."
+    "settings.shield_turtlecute_desc": "Opcjonalna lista testowa/domen Turtlecute. Jest pobierana tylko po włączeniu; podlega odrębnym warunkom CC BY-NC-SA 4.0 i jest przeznaczona do użytku niekomercyjnego. Po zmianie uruchom NOVA ponownie.",
+    "settings.block_popups": "Blokuj wyskakujące okna",
+    "settings.block_popups_desc": "Zapobiega automatycznemu otwieraniu nowych okien i kart przez witryny. Wyłącz tę opcję tylko w witrynach wymagających wyskakujących okien do logowania lub płatności."
   },
   "pt": {
     "chrome.new_tab": "Novo separador",
@@ -989,6 +1003,8 @@
     "settings.shield_native_rules": "Regras nativas WebKit ativas",
     "settings.shield_converted_filters": "Regras de listas convertidas",
     "settings.shield_turtlecute": "Lista comunitária adicional de domínios",
-    "settings.shield_turtlecute_desc": "Lista opcional de teste/domínios Turtlecute. Só é transferida quando ativada; tem termos CC BY-NC-SA 4.0 próprios e destina-se a uso não comercial. Reinicie o NOVA depois de alterar esta opção."
+    "settings.shield_turtlecute_desc": "Lista opcional de teste/domínios Turtlecute. Só é transferida quando ativada; tem termos CC BY-NC-SA 4.0 próprios e destina-se a uso não comercial. Reinicie o NOVA depois de alterar esta opção.",
+    "settings.block_popups": "Bloquear janelas pop-up",
+    "settings.block_popups_desc": "Impede que os sites abram automaticamente novas janelas e separadores. Desativa esta opção apenas nos sites que precisam de janelas pop-up para iniciar sessão ou efetuar pagamentos."
   }
 }
