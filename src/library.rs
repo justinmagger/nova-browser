@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     fs,
+    io::Write,
     path::PathBuf,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -233,15 +234,24 @@ impl BrowserLibrary {
             return;
         };
         let temporary = path.with_extension(format!("json.{}.tmp", std::process::id()));
-        if fs::write(&temporary, serialized).is_err() {
+        let _ = fs::remove_file(&temporary);
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let Ok(mut file) = options.open(&temporary) else {
+            let _ = fs::remove_file(&temporary);
+            return;
+        };
+        if file.write_all(&serialized).is_err() || file.sync_all().is_err() {
+            drop(file);
             let _ = fs::remove_file(&temporary);
             return;
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600));
-        }
+        drop(file);
         if fs::rename(&temporary, &path).is_err() {
             let _ = fs::remove_file(&temporary);
         }
