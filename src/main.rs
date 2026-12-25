@@ -1920,9 +1920,14 @@ fn sync_shield_site_button(
         current.iter().find(|tab| tab.id == active.get()).map(|tab| tab.url.clone())
     }.unwrap_or_default();
     let host = Url::parse(&current_url).ok().and_then(|url| url.host_str().map(str::to_string)).unwrap_or_default();
-    let allowlist = prefs.borrow().adblock_allowlist.clone();
-    let paused = !host.is_empty() && is_url_allowlisted(&current_url, &allowlist);
-    let payload = json!({"host": host, "paused": paused});
+    let snapshot = prefs.borrow().clone();
+    let paused = !snapshot.adblock_enabled
+        || (!host.is_empty() && is_url_allowlisted(&current_url, &snapshot.adblock_allowlist));
+    let payload = json!({
+        "host": host,
+        "paused": paused,
+        "globallyEnabled": snapshot.adblock_enabled
+    });
     if let Ok(payload) = serde_json::to_string(&payload) {
         let chrome_view = { chrome.borrow().clone() };
         if let Some(view) = chrome_view {
@@ -1947,6 +1952,14 @@ fn toggle_site_shield(
     let Some(host) = Url::parse(&current_url).ok().and_then(|url| url.host_str().map(str::to_string)) else {
         return;
     };
+    if !prefs.borrow().adblock_enabled {
+        set_status(
+            "NOVA Shield is disabled globally. Enable it in Settings first.",
+            chrome, tabs, active, status,
+        );
+        sync_shield_site_button(chrome, tabs, active, prefs);
+        return;
+    }
     let mut domains = prefs.borrow().adblock_allowlist.lines()
         .map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect::<Vec<_>>();
     let paused = domains.iter().any(|domain| domain.eq_ignore_ascii_case(&host));
