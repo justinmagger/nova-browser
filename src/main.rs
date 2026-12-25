@@ -1532,8 +1532,47 @@ fn download_destination_in(
     Ok(unique_download_path(directory, &filename))
 }
 
+fn download_destination_from_candidates(
+    directories: impl IntoIterator<Item = PathBuf>,
+    source_url: &str,
+    suggested_path: &Path,
+) -> Result<PathBuf, String> {
+    let mut failures = Vec::new();
+    for directory in directories {
+        match download_destination_in(&directory, source_url, suggested_path) {
+            Ok(destination) => return Ok(destination),
+            Err(error) => failures.push(error),
+        }
+    }
+
+    Err(format!(
+        "no usable download directory could be prepared: {}",
+        failures.join("; ")
+    ))
+}
+
 fn download_destination(source_url: &str, suggested_path: &Path) -> Result<PathBuf, String> {
-    download_destination_in(&downloads_directory(), source_url, suggested_path)
+    let mut candidates = vec![downloads_directory()];
+
+    // Keep WebKit's own download directory as a fallback. It can differ from
+    // the XDG user directory NOVA resolves itself.
+    if let Some(parent) = suggested_path.parent().filter(|path| path.is_absolute()) {
+        candidates.push(parent.to_path_buf());
+    }
+
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        candidates.push(home.join("Downloads"));
+    }
+    candidates.push(std::env::temp_dir().join("NOVA Downloads"));
+
+    let mut unique_candidates = Vec::new();
+    for candidate in candidates {
+        if candidate.is_absolute() && !unique_candidates.contains(&candidate) {
+            unique_candidates.push(candidate);
+        }
+    }
+
+    download_destination_from_candidates(unique_candidates, source_url, suggested_path)
 }
 
 /// Page WebViews execute untrusted website code, so their IPC bridge must never
@@ -5071,6 +5110,34 @@ mod tests {
             Some("file (1).txt")
         );
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn download_destination_falls_back_when_the_preferred_path_is_not_a_directory() {
+        let root = std::env::temp_dir().join(format!(
+            "nova-download-fallback-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("temporary test root");
+
+        let blocked_directory = root.join("not-a-directory");
+        std::fs::write(&blocked_directory, b"blocker").expect("create blocker file");
+        let fallback_directory = root.join("fallback");
+
+        let destination = download_destination_from_candidates(
+            [blocked_directory, fallback_directory.clone()],
+            "https://example.com/archive.iso",
+            Path::new("archive.iso"),
+        )
+        .expect("fallback download destination");
+
+        assert_eq!(destination.parent(), Some(fallback_directory.as_path()));
+        assert_eq!(
+            destination.file_name().and_then(|name| name.to_str()),
+            Some("archive.iso")
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
