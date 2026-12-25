@@ -1939,6 +1939,22 @@ fn sync_bookmark_bar(chrome: &SharedChrome, library: &SharedLibrary) {
     }
 }
 
+fn sync_library_pages(tabs: &SharedTabs, library: &SharedLibrary) {
+    let payload = library.lock().map(|data| data.ui_payload()).unwrap_or(Value::Null);
+    let Ok(payload) = serde_json::to_string(&payload) else { return };
+    let views = {
+        let current = tabs.borrow();
+        current.iter()
+            .filter(|tab| tab.url == "nova://library")
+            .map(|tab| Rc::clone(&tab.view))
+            .collect::<Vec<_>>()
+    };
+    let script = format!("window.novaLibraryRefresh && window.novaLibraryRefresh({payload});");
+    for view in views {
+        let _ = view.evaluate_script(&script);
+    }
+}
+
 fn sync_bookmark_state(
     chrome: &SharedChrome,
     tabs: &SharedTabs,
@@ -4362,6 +4378,22 @@ fn main() -> wry::Result<()> {
             Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
         }
+    });
+
+    // Poll only the active download files for real bytes written. Wry does not
+    // expose total response size/progress, so the UI uses an indeterminate bar
+    // and this byte counter rather than inventing a percentage.
+    let download_progress_library = Arc::clone(&library);
+    let download_progress_tabs = Rc::clone(&tabs);
+    glib::timeout_add_local(Duration::from_millis(900), move || {
+        let changed = download_progress_library
+            .lock()
+            .map(|mut data| data.refresh_download_progress())
+            .unwrap_or(false);
+        if changed {
+            sync_library_pages(&download_progress_tabs, &download_progress_library);
+        }
+        glib::ControlFlow::Continue
     });
     fixed.show_all();
 
