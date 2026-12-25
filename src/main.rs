@@ -2051,12 +2051,24 @@ fn sync_chrome(
 fn set_status(
     value: impl Into<String>,
     chrome: &SharedChrome,
-    tabs: &SharedTabs,
-    active: &SharedActive,
+    _tabs: &SharedTabs,
+    _active: &SharedActive,
     status: &SharedStatus,
 ) {
-    *status.borrow_mut() = value.into();
-    sync_chrome(chrome, tabs, active, status);
+    let value = value.into();
+    *status.borrow_mut() = value.clone();
+
+    // Status changes are frequent (loading, navigation, downloads). Updating
+    // them must not serialize and rebuild the complete tab strip each time.
+    let chrome_view = { chrome.borrow().clone() };
+    if let Some(view) = chrome_view {
+        if let Ok(encoded) = serde_json::to_string(&value) {
+            let script = format!("window.novaStatus && window.novaStatus({encoded});");
+            if let Err(err) = view.evaluate_script(&script) {
+                warn!("NOVA-Status konnte nicht aktualisiert werden: {err}");
+            }
+        }
+    }
 }
 
 fn set_video_fullscreen(
