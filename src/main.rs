@@ -684,7 +684,10 @@ fn sanitize_custom_filter_rules(raw: &str) -> String {
         if line.is_empty() || line.len() > MAX_CUSTOM_FILTER_LINE_BYTES {
             continue;
         }
-        if line.chars().any(|character| character.is_control() && character != '\t') {
+        if line
+            .chars()
+            .any(|character| character.is_control() && character != '\t')
+        {
             continue;
         }
         let is_comment = line.starts_with('!');
@@ -3514,13 +3517,17 @@ mod tests {
 
     #[test]
     fn custom_filter_rules_are_empty_by_default() {
-        assert!(super::BrowserPrefs::default().custom_filter_rules.is_empty());
+        assert!(
+            super::BrowserPrefs::default()
+                .custom_filter_rules
+                .is_empty()
+        );
     }
 
     #[test]
     fn custom_filter_rules_keep_abp_syntax_and_drop_unrelated_content() {
         let sanitized = super::sanitize_custom_filter_rules(
-            "! user rules\n||ads.example^\nads.example.net\nexample.com##.sponsored\n<script>alert(1)</script>\nplain text\n"
+            "! user rules\n||ads.example^\nads.example.net\nexample.com##.sponsored\n<script>alert(1)</script>\nplain text\n",
         );
         assert_eq!(
             sanitized,
@@ -3530,12 +3537,15 @@ mod tests {
 
     #[test]
     fn custom_filter_rules_obey_total_size_and_line_limits() {
-        let oversized = "||ads.example^\n".repeat(100_000);
+        let long_rule = format!("||{}.example^\n", "a".repeat(180));
+        let oversized = long_rule.repeat(super::MAX_CUSTOM_FILTER_LINES);
         let sanitized = super::sanitize_custom_filter_rules(&oversized);
         assert!(sanitized.len() <= super::MAX_CUSTOM_FILTER_BYTES);
         assert!(sanitized.lines().count() <= super::MAX_CUSTOM_FILTER_LINES);
-        assert!(!super::sanitize_custom_filter_rules(&format!("||{}^\n", "a".repeat(5_000)))
-            .contains("aaaa"));
+        assert!(
+            !super::sanitize_custom_filter_rules(&format!("||{}^\n", "a".repeat(5_000)))
+                .contains("aaaa")
+        );
     }
 
     #[test]
