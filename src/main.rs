@@ -3326,7 +3326,7 @@ mod tests {
         let script = adblock_initialization_script(&BrowserPrefs::default());
         assert!(script.contains("\"blockPopups\":true"));
         assert!(script.contains("youtube.com"));
-        assert!(script.contains("novaTrySkipAd"));
+        assert!(script.contains("trySkipAd"));
     }
 
     #[test]
