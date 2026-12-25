@@ -4851,7 +4851,7 @@ mod tests {
 
     #[test]
     fn priority_rules_cover_reported_ad_script_providers() {
-        let mut prefs = super::BrowserPrefs::default();
+        let prefs = super::BrowserPrefs::default();
         let cache_dir =
             std::env::temp_dir().join(format!("nova-priority-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&cache_dir);
