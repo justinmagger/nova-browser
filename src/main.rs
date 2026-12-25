@@ -4795,7 +4795,7 @@ mod tests {
 
     #[test]
     fn adblock_script_contains_balanced_domains_and_allowlist() {
-        let prefs = super::BrowserPrefs::default();
+        let mut prefs = super::BrowserPrefs::default();
         prefs.adblock_allowlist = "example.com".to_string();
         let script = super::adblock_initialization_script(&prefs);
         assert!(script.contains("doubleclick.net"));
