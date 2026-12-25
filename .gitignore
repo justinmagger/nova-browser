@@ -1,0 +1,13 @@
+/target/
+/searxng/data/
+/webkit-profile/
+/.nova-profile/
+
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+
+# Local-only SearXNG signing secret
+searxng/.env

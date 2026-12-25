@@ -1,0 +1,85 @@
+# NOVA Browser 0.4.11 Beta
+
+NOVA is an experimental Linux desktop browser written in Rust using Tao, Wry and WebKitGTK. It includes a blue-themed browser interface, persistent website profile, optional local NOVA Search (SearXNG), NOVA Shield and eight interface languages.
+
+## NOVA Shield
+
+NOVA Shield uses Brave's open-source `adblock-rust` engine for native network filtering and URL-aware cosmetic filtering. Supported network rules are exported to WebKitGTK's native content-blocking format; URL-specific hide selectors and generic class/id selectors are computed by the same `adblock-rust` Engine and applied through a bounded document-start IPC pipeline. This adds genuine cosmetic filtering on top of native network rules, while unsupported procedural/scriptlet features remain limited.
+
+### Filter subscriptions
+
+Core subscriptions:
+
+- [EasyList](https://easylist.to/easylist/easylist.txt) — ads, ad servers, banners, popups and video-ad rules.
+- [EasyPrivacy](https://easylist.to/easylist/easyprivacy.txt) — analytics, tracking pixels, telemetry and trackers.
+- [EasyList Germany](https://easylist.to/easylistgermany/easylistgermany.txt) — German regional rules.
+- [Brave Unbreak](https://github.com/brave/adblock-lists) — compatibility exceptions to reduce site breakage.
+- [uBlock filters – Ads](https://ublockorigin.github.io/uAssets/filters/filters.min.txt) — additional network and cosmetic rules.
+- [uBlock filters – Privacy](https://ublockorigin.github.io/uAssets/filters/privacy.min.txt) — tracking and telemetry rules.
+- [uBlock filters – Unbreak](https://ublockorigin.github.io/uAssets/filters/unbreak.min.txt) — compatibility exceptions.
+- [Peter Lowe's Ad and tracking server list](https://pgl.yoyo.org/adservers/) — host-based ad and tracker blocking.
+
+Optional subscriptions (enabled with Strict mode or the annoyance toggle as appropriate):
+
+- [Fanboy Annoyance](https://easylist.to/easylist/fanboy-annoyance.txt) — social widgets, overlays, newsletters and other annoyances.
+- [EasyList Cookie](https://easylist-downloads.adblockplus.org/easylist-cookie.txt) — cookie-consent banners and overlays.
+- [Adblock Warning Removal](https://easylist-downloads.adblockplus.org/antiadblockfilters.txt) — supported anti-adblock warning rules.
+- [URLhaus Online Malicious URL Blocklist](https://urlhaus-filter.pages.dev/urlhaus-filter-ag-online.txt) — known malicious URLs.
+- [uBlock Badware](https://ublockorigin.github.io/uAssets/filters/badware.txt) and [Resource Abuse](https://ublockorigin.github.io/uAssets/filters/resource-abuse.txt) — additional malicious-site and abusive-resource rules.
+- [uBlock Annoyances](https://ublockorigin.github.io/uAssets/filters/annoyances.txt) — optional popups, overlays and annoyances.
+- [Turtlecute AdBlockTest host list](https://adblock.turtlecute.org/d3host.adblock) — an optional extra community list for additional host, cosmetic and script test coverage. It is not bundled and is downloaded only when explicitly enabled in Settings. The source project declares CC BY-NC-SA 4.0; those terms apply to that list and are separate from NOVA's MIT source license. It is intended for non-commercial use.
+
+NOVA also includes four narrowly scoped compatibility rules documented by the [AdBlockTest project](https://adblock.turtlecute.org/) so its own cosmetic and script-loading checks can exercise those capabilities. They only target the test hostname (or its listed test script paths).
+
+Lists are downloaded on startup if their cached copy is older than 24 hours. Previous cached copies are retained if an update fails. The cache is under `$XDG_CACHE_HOME/nova-browser/filter-lists` (or `~/.cache/nova-browser/filter-lists`). NOVA keeps a 140,000-rule budget to leave margin below WebKit's content-blocker limit.
+
+### Settings
+
+Settings include a global on/off switch, Balanced and Strict modes, optional annoyance/cookie filtering, anti-adblock warning removal, malicious-URL filtering, an opt-in Turtlecute community list, and a per-domain allowlist. Enable the Turtlecute list and restart NOVA to fetch it. Preferences are stored in `~/.config/nova-browser/settings.json`. Reload open tabs after changing Shield settings.
+
+### Limitations
+
+`adblock-rust` is the Rust engine used by Brave and supports network rules, cosmetic filters and uBlock Origin syntax extensions. However, NOVA combines EasyList-family and uBlock Origin subscriptions using Brave's `adblock-rust`, then exports the rules that WebKit's native content-blocking format can represent. Advanced redirects, CSP, parameter-removal rules, many full-regex rules, procedural cosmetic rules and `+js` scriptlets cannot all be represented and are omitted. WebKit's content-blocker does not provide the full dynamic filtering/scriptlet system of uBlock Origin or Brave Shields. YouTube ads can still appear when delivery changes or ads are served through first-party/player paths; no ad blocker can guarantee permanent removal.
+
+The active rule statistics in Settings show compiled native rules and converted source rules, not a count of individual blocked network requests. Cosmetic rules are computed per URL; dynamic generic class/id selectors are queried incrementally from the page DOM with bounded batches.
+
+## Third-party filter-list notices
+
+Filter lists are downloaded from their respective maintainers at runtime; they are not bundled in this source archive. Their licensing terms remain separate from NOVA's MIT-licensed source. See [EasyList's repository and licensing information](https://github.com/easylist/easylist), the [uBlock filter-list license overview](https://github.com/gorhill/uBlock/wiki/Filter-list-licenses), the [Turtlecute AdBlockTest repository and license](https://github.com/Turtlecute33/adblocktest), and the [URLhaus filter project](https://gitlab.com/malware-filter/urlhaus-filter). NOVA is not affiliated with or endorsed by those projects.
+
+## Languages
+
+English is the default. Settings also support German, French, Spanish, Italian, Dutch, Polish and Portuguese.
+
+## Requirements on CachyOS / Arch Linux
+
+```fish
+sudo pacman -S --needed base-devel pkgconf gtk3 webkit2gtk-4.1 gstreamer gst-plugins-base gst-plugins-good
+```
+
+For optional local NOVA Search:
+
+```fish
+./install-search.fish
+./start-search.fish
+```
+
+## Build and run
+
+```fish
+chmod +x *.fish
+cargo fmt --all
+cargo check
+cargo test
+cargo run --release
+```
+
+Or use `./run.fish` (uses XWayland for the tested CachyOS Wayland setup when `DISPLAY` is available). To start SearXNG and the browser together, use `./run-with-search.fish`.
+
+## Persistent website sessions
+
+NOVA uses one shared persistent Wry/WebKitGTK context for ordinary tabs. WebKitGTK stores non-session cookies and supported origin data in the local profile. Default profile: `$XDG_DATA_HOME/nova-browser/webkit`, or `~/.local/share/nova-browser/webkit`. This contains sensitive login cookies; do not upload it.
+
+## Current limitations
+
+NOVA is an early beta prototype, not a hardened consumer browser. It uses system WebKitGTK, not Servo, Chromium/Blink or Firefox/Gecko. It does not yet include Tor routing, anti-fingerprinting protections, extension support, password sync or an independent NOVA crawler/index. Media and website compatibility depend on the installed WebKitGTK version.

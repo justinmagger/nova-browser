@@ -1,0 +1,34 @@
+# Changelog
+
+## 0.4.11
+
+- Added URL-aware cosmetic filtering through Brave's `adblock-rust` Engine.
+- Added dynamic generic class/id selector discovery with bounded IPC batches.
+- Added priority network rules for reported Amazon, Meta, X/Twitter, TikTok, Yahoo, Yandex, Unity and mobile OEM ad-script endpoints.
+- Added the exact narrowly-scoped cosmetic and ad-script compatibility rules documented by AdBlockTest for its own test domain.
+- Added an opt-in, runtime-downloaded Turtlecute community host list to improve the reported OEM/vendor host coverage. It is not bundled; its separate CC BY-NC-SA 4.0 terms are disclosed in Settings and README.
+- Added actual tab-URL validation for cosmetic IPC rather than trusting a page-supplied URL.
+- Added tests for URL-specific cosmetic selectors, dynamic generic selector matching, AdBlockTest script/cosmetic rules, list opt-in and raw filter-list validation.
+
+## 0.4.10
+- Fixed an overly strict YouTube native-filter unit-test assertion. `adblock-rust` serializes host patterns as WebKit regular expressions, so the test now checks for the stable `get_midroll_info` endpoint token rather than the unescaped source hostname.
+- No runtime filter behavior was changed in this hotfix.
+
+## 0.4.9
+
+- Fixed GLib `ToGlibPtr` type inference in the native WebKit content-filter FFI bridge.
+- Explicitly typed the `GObject` pointer passed to the filter-store save call.
+- Explicitly typed the `WebKitUserContentManager` pointer used to attach/remove native filters.
+- No changes to NOVA Shield rules, settings, languages, or browser profile format.
+
+
+## 0.4.8
+
+- Expanded NOVA Shield from a small domain wrapper to compiled native WebKit content-blocking rules using Brave's `adblock-rust` parser.
+- Added EasyList, EasyPrivacy, EasyList Germany, Brave Unbreak, uBlock Filters, uBlock Privacy, uBlock Unbreak and Peter Lowe as core subscriptions.
+- Added URLhaus, uBlock Badware and Resource Abuse lists for security protection.
+- Added optional uBlock Annoyances alongside Fanboy Annoyance and EasyList Cookie.
+- Added native filter-store integration through the WebKitGTK 2.24 C API because webkit2gtk-rs 3.1.0 does not generate wrappers for the filter store/filter types or `add_filter`.
+- Preserved per-site exceptions, Balanced/Strict modes, YouTube-specific endpoint/cosmetic rules, stale-cache fallback and 24-hour list refresh.
+- Updated all eight localized Shield descriptions and filter-list attribution.
+- Kept a 140,000-rule budget below WebKit's content-blocker ceiling; advanced uBlock/ABP features that WebKit cannot represent remain unsupported.

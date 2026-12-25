@@ -1,0 +1,23 @@
+# NOVA Search local configuration. Bound to 127.0.0.1 only.
+use_default_settings:
+  engines:
+    remove:
+      - duckduckgo
+      - duckduckgo images
+
+general:
+  debug: false
+  instance_name: "NOVA Search"
+
+search:
+  safe_search: 1
+  autocomplete: ""
+  formats:
+    - html
+    - json
+
+server:
+  bind_address: "0.0.0.0"
+  public_instance: false
+  limiter: false
+  image_proxy: true
