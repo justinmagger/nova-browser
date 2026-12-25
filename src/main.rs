@@ -18,7 +18,7 @@ use std::{
     rc::Rc,
     process::Command,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tao::{
     event::{Event, WindowEvent},
@@ -1432,6 +1432,176 @@ fn valid_cosmetic_page_url(raw_url: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn downloads_directory() -> PathBuf {
+    if let Some(directory) = std::env::var_os("XDG_DOWNLOAD_DIR") {
+        let path = PathBuf::from(directory);
+        if path.is_absolute() {
+            return path;
+        }
+    }
+
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    if let Some(home) = home.as_ref() {
+        let config_home = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".config"));
+        let user_dirs = config_home.join("user-dirs.dirs");
+        if let Ok(contents) = fs::read_to_string(user_dirs) {
+            for line in contents.lines() {
+                let Some(value) = line.trim().strip_prefix("XDG_DOWNLOAD_DIR=") else {
+                    continue;
+                };
+                let value = value.trim().trim_matches('"').trim_matches('\'');
+                let expanded = value.replace("$HOME", &home.to_string_lossy());
+                let path = PathBuf::from(expanded);
+                if path.is_absolute() {
+                    return path;
+                }
+            }
+        }
+        return home.join("Downloads");
+    }
+
+    std::env::temp_dir().join("NOVA Downloads")
+}
+
+fn safe_download_filename(suggested_path: &Path, source_url: &str) -> String {
+    let suggested = suggested_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.trim().is_empty());
+    let from_url = Url::parse(source_url)
+        .ok()
+        .and_then(|url| {
+            url.path_segments()
+                .and_then(|mut segments| segments.next_back())
+                .map(str::to_string)
+        })
+        .filter(|name| !name.trim().is_empty());
+    let candidate = suggested.or(from_url.as_deref()).unwrap_or("download");
+    let sanitized: String = candidate
+        .chars()
+        .filter(|character| !character.is_control() && !matches!(character, '/' | '\\' | '\0'))
+        .take(180)
+        .collect();
+    let sanitized = sanitized.trim().trim_matches('.');
+    if sanitized.is_empty() || sanitized == "." || sanitized == ".." {
+        "download".to_string()
+    } else {
+        sanitized.to_string()
+    }
+}
+
+fn unique_download_path(directory: &Path, filename: &str) -> PathBuf {
+    let first = directory.join(filename);
+    if !first.exists() {
+        return first;
+    }
+
+    let path = Path::new(filename);
+    let stem = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("download");
+    let extension = path.extension().and_then(|value| value.to_str());
+    for index in 1..=9_999 {
+        let candidate_name = match extension {
+            Some(extension) => format!("{stem} ({index}).{extension}"),
+            None => format!("{stem} ({index})"),
+        };
+        let candidate = directory.join(candidate_name);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    directory.join(format!("download-{}.bin", std::process::id()))
+}
+
+fn ensure_download_directory_writable(directory: &Path) -> Result<(), String> {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let probe_path = directory.join(format!(
+        ".nova-download-write-check-{}-{nonce}",
+        std::process::id()
+    ));
+    let probe = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe_path)
+        .map_err(|error| {
+            format!(
+                "download directory {} is not writable: {error}",
+                directory.display()
+            )
+        })?;
+    drop(probe);
+
+    fs::remove_file(&probe_path).map_err(|error| {
+        format!(
+            "could not remove download write-check file in {}: {error}",
+            directory.display()
+        )
+    })
+}
+
+fn download_destination_in(
+    directory: &Path,
+    source_url: &str,
+    suggested_path: &Path,
+) -> Result<PathBuf, String> {
+    fs::create_dir_all(directory).map_err(|error| {
+        format!(
+            "could not create downloads directory {}: {error}",
+            directory.display()
+        )
+    })?;
+    ensure_download_directory_writable(directory)?;
+    let filename = safe_download_filename(suggested_path, source_url);
+    Ok(unique_download_path(directory, &filename))
+}
+
+fn download_destination_from_candidates(
+    directories: impl IntoIterator<Item = PathBuf>,
+    source_url: &str,
+    suggested_path: &Path,
+) -> Result<PathBuf, String> {
+    let mut failures = Vec::new();
+    for directory in directories {
+        match download_destination_in(&directory, source_url, suggested_path) {
+            Ok(destination) => return Ok(destination),
+            Err(error) => failures.push(error),
+        }
+    }
+
+    Err(format!(
+        "no writable download directory could be prepared: {}",
+        failures.join("; ")
+    ))
+}
+
+fn download_destination(source_url: &str, suggested_path: &Path) -> Result<PathBuf, String> {
+    let mut candidates = vec![downloads_directory()];
+
+    if let Some(parent) = suggested_path.parent().filter(|path| path.is_absolute()) {
+        candidates.push(parent.to_path_buf());
+    }
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        candidates.push(home.join("Downloads"));
+    }
+    candidates.push(std::env::temp_dir().join("NOVA Downloads"));
+
+    let mut unique_candidates = Vec::new();
+    for candidate in candidates {
+        if candidate.is_absolute() && !unique_candidates.contains(&candidate) {
+            unique_candidates.push(candidate);
+        }
+    }
+
+    download_destination_from_candidates(unique_candidates, source_url, suggested_path)
+}
+
 /// Page WebViews execute untrusted website code, so their IPC bridge must never
 /// expose browser-wide preferences or destructive actions to arbitrary origins.
 fn page_ipc_action_allowed(raw_page_url: &str, action: &str) -> bool {
@@ -2615,18 +2785,25 @@ fn make_page_view(
                 let download_library = Arc::clone(library);
                 let download_tabs = Rc::clone(tabs);
                 move |url, path| {
-                    if !path.is_absolute() {
-                        warn!("NOVA download rejected non-absolute WebKit destination: {}", path.display());
-                        return false;
+                    match download_destination(&url, path) {
+                        Ok(destination) if destination.is_absolute() => {
+                            info!("NOVA download started: {} -> {}", url, destination.display());
+                            *path = destination.clone();
+                            if let Ok(mut data) = download_library.lock() {
+                                data.record_download_started(&url, &destination.to_string_lossy());
+                            }
+                            sync_library_pages(&download_tabs, &download_library);
+                            true
+                        }
+                        Ok(destination) => {
+                            warn!("NOVA download rejected non-absolute destination: {}", destination.display());
+                            false
+                        }
+                        Err(error) => {
+                            warn!("NOVA download rejected: {error}");
+                            false
+                        }
                     }
-
-                    let destination = path.clone();
-                    info!("NOVA download started: {} -> {}", url, destination.display());
-                    if let Ok(mut data) = download_library.lock() {
-                        data.record_download_started(&url, &destination.to_string_lossy());
-                    }
-                    sync_library_pages(&download_tabs, &download_library);
-                    true
                 }
             })
             .with_download_completed_handler({
@@ -4891,6 +5068,34 @@ mod tests {
     fn rejects_filter_downloads_over_the_size_limit() {
         let oversized = "x".repeat(super::MAX_FILTER_LIST_BYTES + 1);
         assert!(!super::valid_filter_list(&oversized));
+    }
+
+    #[test]
+    fn download_destination_falls_back_when_the_preferred_path_is_not_a_directory() {
+        let root = std::env::temp_dir().join(format!(
+            "nova-download-fallback-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("temporary test root");
+
+        let blocked_directory = root.join("not-a-directory");
+        std::fs::write(&blocked_directory, b"blocker").expect("create blocker file");
+        let fallback_directory = root.join("fallback");
+
+        let destination = download_destination_from_candidates(
+            [blocked_directory, fallback_directory.clone()],
+            "https://example.com/archive.iso",
+            Path::new("archive.iso"),
+        )
+        .expect("fallback download destination");
+
+        assert_eq!(destination.parent(), Some(fallback_directory.as_path()));
+        assert_eq!(
+            destination.file_name().and_then(|name| name.to_str()),
+            Some("archive.iso")
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
