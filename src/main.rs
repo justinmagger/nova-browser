@@ -3199,6 +3199,18 @@ fn make_page_view(
                     }
                     _ => {}
                 }
+                sync_shield_site_button(
+                    &chrome_for_page_ipc,
+                    &tabs_for_page_ipc,
+                    &active_for_page_ipc,
+                    &prefs_for_page_ipc,
+                );
+                sync_bookmark_state(
+                    &chrome_for_page_ipc,
+                    &tabs_for_page_ipc,
+                    &active_for_page_ipc,
+                    &library_for_page_ipc,
+                );
             }
         });
 
