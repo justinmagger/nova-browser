@@ -785,6 +785,32 @@ fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
     apply();
   }};
   Object.defineProperty(window,key,{{value:state,configurable:false}});
+  // Best-effort YouTube ad handling: click available skip controls and
+  // temporarily accelerate an ad segment. First-party ad media is not
+  // safely blockable by URL without risking normal video playback.
+  if (/(^|\\.)youtube\\.com$/i.test(location.hostname)) {{
+    let novaWasAd = false;
+    let novaOriginalRate = 1;
+    const novaTrySkipAd = () => {{
+      const player = document.querySelector('.html5-video-player');
+      if (!player) return;
+      const video = player.querySelector('video');
+      const skip = player.querySelector('.ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern');
+      if (skip && !skip.disabled && skip.getAttribute('aria-disabled') !== 'true') skip.click();
+      const adShowing = player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting');
+      if (video && adShowing && !novaWasAd) {{
+        novaOriginalRate = video.playbackRate || 1;
+        novaWasAd = true;
+        try {{ video.playbackRate = 8; }} catch (_) {{}}
+      }} else if (video && !adShowing && novaWasAd) {{
+        try {{ video.playbackRate = novaOriginalRate; }} catch (_) {{}}
+        novaWasAd = false;
+      }}
+      player.querySelectorAll('.ytp-ad-overlay-close-button').forEach(button => button.click());
+    }};
+    const novaSkipTimer = setInterval(novaTrySkipAd, 800);
+    window.addEventListener('pagehide', () => clearInterval(novaSkipTimer), {{once:true}});
+  }}
   if (typeof window.fetch==='function') {{ const native=window.fetch.bind(window); window.fetch=function(input,init) {{ const url=typeof input==='string'||input instanceof URL?input:(input&&input.url); if(state.shouldBlock(url))return Promise.reject(new TypeError('Blocked by NOVA Shield')); return native(input,init); }}; }}
   if (window.XMLHttpRequest) {{ const open=XMLHttpRequest.prototype.open,send=XMLHttpRequest.prototype.send; XMLHttpRequest.prototype.open=function(method,url,...rest){{this.__novaShieldUrl=url;return open.call(this,method,url,...rest);}}; XMLHttpRequest.prototype.send=function(...args){{if(state.shouldBlock(this.__novaShieldUrl)){{try{{this.abort();}}catch(_){{}}return;}}return send.apply(this,args);}}; }}
   if (navigator.sendBeacon) {{ const beacon=navigator.sendBeacon.bind(navigator); try{{navigator.sendBeacon=(url,data)=>state.shouldBlock(url)?false:beacon(url,data);}}catch(_){{}} }}
