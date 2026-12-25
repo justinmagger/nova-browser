@@ -60,7 +60,8 @@ if(section==="bookmarks"){
  items=data.downloads.filter(x=>(x.url+" "+x.path+" "+x.status).toLowerCase().includes(q));
  for(const item of items){rows.append(row(item.path.split("/").pop()||"Download",item.status.toUpperCase()+" · "+formatBytes(item.size_bytes)+" · "+item.url,"↓",[
  {label:"Open",cls:"primary",run:()=>send("open-download",{path:item.path})},
- {label:"Show in folder",run:()=>send("show-download",{path:item.path})}
+ {label:"Show in folder",run:()=>send("show-download",{path:item.path})},
+ ...(item.status==="failed"||item.status==="interrupted"?[{label:"Retry",cls:"primary",run:()=>send("retry-download",{url:item.url})}]:[])
  ]));}
  $("hint").textContent="WebKitGTK exposes start and completion events, but not a reliable byte-progress callback. NOVA shows real download state rather than invented percentages.";
 }else if(section==="closed"){
