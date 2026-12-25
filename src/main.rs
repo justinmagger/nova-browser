@@ -967,7 +967,11 @@ fn refresh_filter_list_cache(cache_dir: &Path, prefs: &BrowserPrefs) {
     }
 
     let client = match reqwest::blocking::Client::builder()
-        .user_agent(concat!("NOVA Browser/", env!("CARGO_PKG_VERSION"), " (NOVA Shield filter updater)"))
+        .user_agent(concat!(
+            "NOVA Browser/",
+            env!("CARGO_PKG_VERSION"),
+            " (NOVA Shield filter updater)"
+        ))
         .timeout(Duration::from_secs(12))
         .build()
     {
@@ -1403,14 +1407,15 @@ fn safe_download_filename(suggested_path: &Path, source_url: &str) -> String {
         .filter(|name| !name.trim().is_empty());
     let from_url = Url::parse(source_url)
         .ok()
-        .and_then(|url| url.path_segments().and_then(|mut segments| segments.next_back()))
+        .and_then(|url| {
+            url.path_segments()
+                .and_then(|mut segments| segments.next_back())
+        })
         .filter(|name| !name.trim().is_empty());
     let candidate = suggested.or(from_url).unwrap_or("download");
     let sanitized: String = candidate
         .chars()
-        .filter(|character| {
-            !character.is_control() && !matches!(character, '/' | '\\' | '\0')
-        })
+        .filter(|character| !character.is_control() && !matches!(character, '/' | '\\' | '\0'))
         .take(180)
         .collect();
     let sanitized = sanitized.trim().trim_matches('.');
@@ -1428,7 +1433,10 @@ fn unique_download_path(directory: &Path, filename: &str) -> PathBuf {
     }
 
     let path = Path::new(filename);
-    let stem = path.file_stem().and_then(|value| value.to_str()).unwrap_or("download");
+    let stem = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("download");
     let extension = path.extension().and_then(|value| value.to_str());
     for index in 1..=9_999 {
         let candidate_name = match extension {
@@ -1449,7 +1457,10 @@ fn download_destination_in(
     suggested_path: &Path,
 ) -> Result<PathBuf, String> {
     fs::create_dir_all(directory).map_err(|error| {
-        format!("could not create downloads directory {}: {error}", directory.display())
+        format!(
+            "could not create downloads directory {}: {error}",
+            directory.display()
+        )
     })?;
     let filename = safe_download_filename(suggested_path, source_url);
     Ok(unique_download_path(directory, &filename))
@@ -1466,9 +1477,7 @@ fn page_ipc_action_allowed(raw_page_url: &str, action: &str) -> bool {
     let is_web_page = valid_cosmetic_page_url(raw_page_url);
     let parsed = Url::parse(raw_page_url);
     let is_internal_search_page = raw_page_url == HOME_URL
-        || (!raw_page_url.trim().is_empty()
-            && !raw_page_url.contains("://")
-            && parsed.is_err());
+        || (!raw_page_url.trim().is_empty() && !raw_page_url.contains("://") && parsed.is_err());
 
     match action {
         "nova-cosmetic-resources" | "nova-cosmetic-generic" => is_web_page,
@@ -3453,9 +3462,18 @@ mod tests {
 
         assert!(page_ipc_action_allowed("nova://settings", "set-preference"));
         assert!(page_ipc_action_allowed("nova://settings", "clear-data"));
-        assert!(!page_ipc_action_allowed("https://evil.example/", "set-preference"));
-        assert!(!page_ipc_action_allowed("https://evil.example/", "clear-data"));
-        assert!(!page_ipc_action_allowed("data:text/html,hi", "set-language"));
+        assert!(!page_ipc_action_allowed(
+            "https://evil.example/",
+            "set-preference"
+        ));
+        assert!(!page_ipc_action_allowed(
+            "https://evil.example/",
+            "clear-data"
+        ));
+        assert!(!page_ipc_action_allowed(
+            "data:text/html,hi",
+            "set-language"
+        ));
     }
 
     #[test]
@@ -3477,7 +3495,10 @@ mod tests {
     #[test]
     fn download_filename_is_sanitized_and_uses_url_fallback() {
         assert_eq!(
-            safe_download_filename(Path::new("../../evil\\name.txt"), "https://example.com/file"),
+            safe_download_filename(
+                Path::new("../../evil\\name.txt"),
+                "https://example.com/file"
+            ),
             "evilname.txt"
         );
         assert_eq!(
@@ -3492,15 +3513,16 @@ mod tests {
 
     #[test]
     fn download_destinations_do_not_overwrite_existing_files() {
-        let directory = std::env::temp_dir().join(format!(
-            "nova-download-test-{}",
-            std::process::id()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("nova-download-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("temporary downloads directory");
         std::fs::write(directory.join("file.txt"), b"existing").expect("existing file");
         let target = unique_download_path(&directory, "file.txt");
-        assert_eq!(target.file_name().and_then(|name| name.to_str()), Some("file (1).txt"));
+        assert_eq!(
+            target.file_name().and_then(|name| name.to_str()),
+            Some("file (1).txt")
+        );
         let _ = std::fs::remove_dir_all(&directory);
     }
 
