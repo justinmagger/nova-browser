@@ -688,12 +688,17 @@ fn sanitize_custom_filter_rules(raw: &str) -> String {
             continue;
         }
         let is_comment = line.starts_with('!');
+        let is_plain_host_rule = !line.contains(char::is_whitespace)
+            && line.contains('.')
+            && !line.contains('<')
+            && !line.contains('>');
         let looks_like_rule = line.starts_with("||")
             || line.starts_with("@@")
             || line.starts_with('|')
             || line.starts_with('/')
             || line.contains("##")
-            || line.contains("#@#");
+            || line.contains("#@#")
+            || is_plain_host_rule;
         if !is_comment && !looks_like_rule {
             continue;
         }
@@ -3515,11 +3520,11 @@ mod tests {
     #[test]
     fn custom_filter_rules_keep_abp_syntax_and_drop_unrelated_content() {
         let sanitized = super::sanitize_custom_filter_rules(
-            "! user rules\n||ads.example^\nexample.com##.sponsored\n<script>alert(1)</script>\nplain text\n"
+            "! user rules\n||ads.example^\nads.example.net\nexample.com##.sponsored\n<script>alert(1)</script>\nplain text\n"
         );
         assert_eq!(
             sanitized,
-            "! user rules\n||ads.example^\nexample.com##.sponsored\n"
+            "! user rules\n||ads.example^\nads.example.net\nexample.com##.sponsored\n"
         );
     }
 
