@@ -1646,9 +1646,11 @@ fn page_ipc_action_allowed(raw_page_url: &str, action: &str) -> bool {
     let is_internal_search_page = raw_page_url == HOME_URL
         || (!raw_page_url.trim().is_empty() && !raw_page_url.contains("://") && parsed.is_err());
 
+    let is_home_page = raw_page_url == HOME_URL;
     match action {
         "nova-cosmetic-resources" | "nova-cosmetic-generic" => is_web_page,
-        "search" => is_internal_search_page,
+        "search" | "search-suggestions" => is_internal_search_page,
+        "home-ready" => is_home_page,
         "set-preference"
         | "set-adblock-mode"
         | "set-adblock-allowlist"
@@ -2300,7 +2302,9 @@ fn sync_chrome(
                     "id": tab.id,
                     "title": tab.title,
                     "url": tab.url,
-                    "active": tab.id == active_id
+                    "active": tab.id == active_id,
+                    "pinned": tab.pinned,
+                    "group": tab.group
                 })
             })
             .collect();
