@@ -2,9 +2,8 @@
 
 ## 0.5.0 (unreleased)
 
-- Fixed address-bar input being cleared by start-page synchronization while the user is typing.
-- Made download destination selection fall back to WebKit's suggested folder, the home Downloads folder or a temporary NOVA Downloads folder when the preferred XDG path cannot be created.
-- Fixed tab-scoped download handling for the shared WebKit context: callbacks are registered once, preventing multiple tabs from competing to select the same download destination.
+- Fixed address-bar input being overwritten by host synchronization: an active edit session is now preserved even if the embedded WebView briefly loses DOM focus.
+- Fixed shared WebKit download destination conflicts by preserving Wry's suggested absolute path instead of recomputing it in one tab while other context-level handlers can replace it; the library now adopts the final path reported at completion.
 - Improved permission prompts with the committed page origin and a modal dialog attached to the NOVA window.
 - Improved bookmark toggling by reading the live WebKit URL/title rather than relying only on cached tab metadata; failures are now reported in the status bar.
 - Removed page-wide DOM scans, generic class/id harvesting and per-request fetch/XHR/beacon JavaScript wrappers from NOVA Shield's normal-page path; retained native WebKit network rules, URL-specific cosmetic filters applied at page load, and the YouTube-only helper to reduce browser benchmark overhead.
