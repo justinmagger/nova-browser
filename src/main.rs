@@ -2180,7 +2180,7 @@ fn search_with_nova(query: &str) -> Result<Vec<Value>, String> {
     let endpoint = format!("{}/search", base.trim_end_matches('/'));
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(18))
-        .user_agent("NOVA Browser/0.4.11 (NOVA Search)")
+        .user_agent("NOVA Browser/0.5.0 (NOVA Search)")
         .build()
         .map_err(|err| format!("HTTP-Client konnte nicht gestartet werden: {err}"))?;
 
