@@ -2036,28 +2036,6 @@ fn make_page_view(
                 );
             }
         })
-        .with_download_started_handler(move |url, destination| {
-            notify_download_ui(
-                &chrome_for_download_started,
-                json!({
-                    "type": "started",
-                    "url": url,
-                    "path": destination.to_string_lossy().to_string()
-                }),
-            );
-            true
-        })
-        .with_download_completed_handler(move |url, path, succeeded| {
-            notify_download_ui(
-                &chrome_for_download_completed,
-                json!({
-                    "type": "completed",
-                    "url": url,
-                    "path": path.map(|value| value.to_string_lossy().to_string()),
-                    "success": succeeded
-                }),
-            );
-        })
         .with_ipc_handler({
             let tabs_for_page_ipc = Rc::clone(tabs);
             let active_for_page_ipc = Rc::clone(active);
@@ -2207,6 +2185,37 @@ fn make_page_view(
                 }
             }
         });
+
+    // Wry hooks WebKit downloads on the shared WebContext, not on an individual
+    // WebView. Register these callbacks only on the first tab to avoid duplicate
+    // destination handlers and repeated UI events when additional tabs are opened.
+    let builder = if id == 1 {
+        builder
+            .with_download_started_handler(move |url, destination| {
+                notify_download_ui(
+                    &chrome_for_download_started,
+                    json!({
+                        "type": "started",
+                        "url": url,
+                        "path": destination.to_string_lossy().to_string()
+                    }),
+                );
+                true
+            })
+            .with_download_completed_handler(move |url, path, succeeded| {
+                notify_download_ui(
+                    &chrome_for_download_completed,
+                    json!({
+                        "type": "completed",
+                        "url": url,
+                        "path": path.map(|value| value.to_string_lossy().to_string()),
+                        "success": succeeded
+                    }),
+                );
+            })
+    } else {
+        builder
+    };
 
     let view = builder.build_gtk(fixed).map(Rc::new)?;
 
