@@ -2090,6 +2090,24 @@ enum AddressTarget {
     Search(String),
 }
 
+fn resolve_search_shortcut(input: &str) -> Option<Url> {
+    let (shortcut, query) = input.trim().split_once(char::is_whitespace)?;
+    let query = query.trim();
+    if query.is_empty() || query.len() > 512 {
+        return None;
+    }
+    let (base, parameter) = match shortcut.to_ascii_lowercase().as_str() {
+        "!yt" => ("https://www.youtube.com/results", "search_query"),
+        "!w" => ("https://en.wikipedia.org/w/index.php", "search"),
+        "!gh" => ("https://github.com/search", "q"),
+        "!r" => ("https://www.reddit.com/search/", "q"),
+        _ => return None,
+    };
+    let mut url = Url::parse(base).ok()?;
+    url.query_pairs_mut().append_pair(parameter, query);
+    Some(url)
+}
+
 fn resolve_address(input: &str) -> Result<AddressTarget, String> {
     let input = input.trim();
     if input.is_empty() {
@@ -2097,6 +2115,10 @@ fn resolve_address(input: &str) -> Result<AddressTarget, String> {
     }
     if input.len() > 4096 {
         return Err("Die Eingabe ist zu lang.".to_string());
+    }
+
+    if let Some(url) = resolve_search_shortcut(input) {
+        return Ok(AddressTarget::Web(url));
     }
 
     if input.starts_with("http://") || input.starts_with("https://") {
