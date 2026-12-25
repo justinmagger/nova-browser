@@ -197,15 +197,9 @@ address.addEventListener('focus', () => {
   addressNavigationPending = false;
   address.select();
 });
-address.addEventListener('blur', () => {
-  if (addressNavigationPending) return;
-  addressDraftActive = false;
-  if (pendingHostAddress !== null) {
-    lastHostAddress = pendingHostAddress;
-    pendingHostAddress = null;
-  }
-  address.value = lastHostAddress === 'nova://start' ? '' : lastHostAddress;
-});
+// Do not clear the address draft on blur. Embedded WebKit can briefly
+// move DOM focus while the native toolbar is synchronizing. Drafts are
+// discarded only by explicit navigation, Escape, or a click outside.
 document.addEventListener('pointerdown', (event) => {
   const target = event.target;
   if (target instanceof Node && !address.contains(target) && !suggestionBox.contains(target)) {
