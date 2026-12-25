@@ -4466,8 +4466,8 @@ fn main() -> wry::Result<()> {
 mod tests {
     use super::{
         AddressTarget, BrowserPrefs, HOME_URL, adblock_initialization_script, escape_html,
-        page_ipc_action_allowed, resolve_address, safe_download_filename,
-        selected_filter_lists, unique_download_path,
+        page_ipc_action_allowed, resolve_address, resolve_search_shortcut,
+        safe_download_filename, selected_filter_lists, unique_download_path,
     };
     use adblock::{FilterSet, lists::ParseOptions};
     use serde_json::Value;
@@ -4509,6 +4509,33 @@ mod tests {
         match resolve_address("rust browser engine").expect("search query") {
             AddressTarget::Search(query) => assert_eq!(query, "rust browser engine"),
             AddressTarget::Web(_) => panic!("expected a search query"),
+        }
+    }
+
+    #[test]
+    fn keyword_search_shortcuts_open_their_target_search_pages() {
+        let cases = [
+            ("!yt cats", "www.youtube.com", "search_query"),
+            ("!w rust", "en.wikipedia.org", "search"),
+            ("!gh webkit", "github.com", "q"),
+            ("!r linux", "www.reddit.com", "q"),
+        ];
+        for (input, host, parameter) in cases {
+            match resolve_address(input).expect("shortcut should resolve") {
+                AddressTarget::Web(url) => {
+                    assert_eq!(url.host_str(), Some(host));
+                    assert!(url.query_pairs().any(|(key, value)| key == parameter && !value.is_empty()));
+                }
+                AddressTarget::Search(_) => panic!("expected shortcut to open a target search page"),
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_shortcut_prefix_remains_a_nova_search_query() {
+        match resolve_address("!unknown query").expect("plain query") {
+            AddressTarget::Search(query) => assert_eq!(query, "!unknown query"),
+            AddressTarget::Web(_) => panic!("unknown keywords must not bypass NOVA Search"),
         }
     }
 
