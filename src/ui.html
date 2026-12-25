@@ -113,7 +113,7 @@ body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::aft
       <div id="address-suggestions" class="address-suggestions" role="listbox"></div>
     </div>
     <div class="action-group">
-      <button class="icon-button" title="Save or remove bookmark (Ctrl+D)" aria-label="Bookmark this page" onclick="send('bookmark-current')"><svg viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg></button>
+      <button class="icon-button" id="bookmark-button" title="Save or remove bookmark (Ctrl+D)" aria-label="Bookmark this page" onclick="send('bookmark-current')"><svg viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg></button>
       <button class="icon-button" title="Bookmarks" aria-label="Bookmarks" onclick="send('open-library','bookmarks')"><svg viewBox="0 0 24 24"><path d="M6 4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21l-6-3.5L6 21z"/></svg></button>
       <button class="icon-button" title="History (Ctrl+H)" aria-label="History" onclick="send('open-library','history')"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2.6-6.4L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></button>
       <button class="icon-button" title="Downloads (Ctrl+J)" aria-label="Downloads" onclick="send('open-library','downloads')"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/></svg></button>
@@ -195,6 +195,15 @@ window.novaLibrarySync = function(bookmarks) {
     const label = document.createElement('span'); label.textContent = String(item.title || item.url || 'Bookmark');
     button.append(mini, label); host.append(button);
   });
+};
+window.novaBookmarkState = function(state) {
+  const button = document.getElementById('bookmark-button');
+  if (!button) return;
+  const saved = !!(state && state.saved);
+  button.style.color = saved ? '#f5cb77' : '';
+  button.style.background = saved ? 'rgba(245,203,119,.12)' : '';
+  button.title = saved ? 'Remove bookmark (Ctrl+D)' : 'Save bookmark (Ctrl+D)';
+  button.setAttribute('aria-pressed', saved ? 'true' : 'false');
 };
 window.novaShieldSiteState = function(state) {
   const button = document.getElementById('shield-button');
