@@ -71,6 +71,32 @@ button { color: inherit; border: 0; cursor: pointer; }
 body.compact-tabs .tab { height:29px; min-width:88px; padding-left:8px; padding-right:7px; }
 body.no-bookmark-icons .bookmark .mini { display:none; }
 body.no-status .engine-label { visibility:hidden; }
+.download-button { position:relative; }
+.download-count { position:absolute; top:-3px; right:-3px; min-width:15px; height:15px; padding:0 4px; display:grid; place-items:center; border-radius:999px; background:linear-gradient(135deg,#9bc7ff,#6e9cff); color:#10233d; border:1px solid #14243a; font-size:9px; line-height:1; font-weight:850; box-shadow:0 2px 8px rgba(0,0,0,.32); }
+.download-count[hidden] { display:none; }
+.downloads-panel { position:fixed; z-index:100; top:47px; right:10px; width:min(330px,calc(100vw - 20px)); max-height:83px; overflow:hidden; padding:9px 10px 8px; border:1px solid rgba(151,187,245,.25); border-radius:13px; background:linear-gradient(145deg,rgba(24,43,69,.98),rgba(12,24,41,.985)); box-shadow:0 14px 36px rgba(0,0,0,.38),inset 0 1px 0 rgba(255,255,255,.045); backdrop-filter:blur(16px); opacity:0; visibility:hidden; pointer-events:none; transform:translateY(-5px) scale(.985); transform-origin:top right; transition:opacity .16s ease,transform .16s ease,visibility .16s; }
+.downloads-panel.open { opacity:1; visibility:visible; pointer-events:auto; transform:translateY(0) scale(1); }
+.downloads-head { display:flex; align-items:center; justify-content:space-between; margin:0 1px 6px; color:#e8f1ff; font-size:11px; font-weight:800; letter-spacing:.2px; }
+.downloads-head small { color:#7891b4; font-size:8px; font-weight:800; letter-spacing:1.15px; }
+.download-list { display:grid; gap:5px; max-height:49px; overflow:auto; scrollbar-width:thin; scrollbar-color:rgba(143,177,230,.35) transparent; }
+.download-empty { color:#91a6c4; font-size:10px; padding:5px 2px 4px; }
+.download-item { min-height:32px; display:grid; grid-template-columns:24px minmax(0,1fr) auto; align-items:center; gap:7px; padding:4px 6px; border-radius:9px; background:rgba(128,164,224,.08); border:1px solid rgba(143,177,230,.1); }
+.download-file-icon { width:23px; height:23px; display:grid; place-items:center; border-radius:7px; background:rgba(129,171,242,.14); color:#a9c8ff; }
+.download-file-icon svg { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.download-copy { min-width:0; display:grid; gap:3px; }
+.download-name { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:#e4edfc; font-size:10px; font-weight:700; }
+.download-state { color:#8299b8; font-size:8px; line-height:1.1; }
+.download-state.done { color:#83d9bb; }
+.download-state.failed { color:#f0a2ad; }
+.download-progress { height:3px; border-radius:99px; overflow:hidden; background:rgba(147,175,219,.14); }
+.download-progress span { display:block; width:38%; height:100%; border-radius:99px; background:linear-gradient(90deg,#6e9fff,#91c8ff); animation:download-scan 1.15s ease-in-out infinite alternate; }
+.download-item.complete .download-progress { background:rgba(107,211,172,.22); }
+.download-item.complete .download-progress span { width:100%; background:#6dd2aa; animation:none; }
+.download-item.error .download-progress { background:rgba(233,135,150,.22); }
+.download-item.error .download-progress span { width:100%; background:#e98796; animation:none; }
+.download-mark { color:#8bdcbd; font-size:12px; font-weight:900; padding:0 3px; }
+.download-mark.failed { color:#f0a2ad; }
+@keyframes download-scan { from { transform:translateX(-20%); } to { transform:translateX(170%); } }
 body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::after { transition:none !important; animation:none !important; }
 @media (max-width:760px) {
  .brand-caption,.engine-label,.address-hint,.bookmark-label { display:none; }
@@ -105,6 +131,7 @@ body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::aft
       <span class="address-hint">↵</span>
     </div>
     <div class="action-group">
+      <button class="icon-button download-button" id="download-trigger" title="Downloads" aria-label="Downloads" aria-expanded="false" onclick="toggleDownloads()"><svg viewBox="0 0 24 24"><path d="M12 3v11m-4-4 4 4 4-4M4 17v3h16v-3"/></svg><span class="download-count" id="download-count" hidden>0</span></button>
       <button class="icon-button" title="Home" data-i18n-title="chrome.home" onclick="send('home')"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg></button>
       <button class="icon-button" title="Clear website data" data-i18n-title="chrome.clear_data" onclick="send('clear-data')"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 14h10l1-14M9 7V4h6v3"/></svg></button>
       <button class="icon-button" title="Open developer tools" data-i18n-title="chrome.devtools" onclick="send('devtools')"><svg viewBox="0 0 24 24"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/></svg></button>
@@ -121,9 +148,13 @@ body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::aft
     <span class="engine-label"><span class="status-dot"></span>NOVA SEARCH · <span id="status" data-i18n="chrome.ready">Ready</span></span>
   </div>
 </div>
+<aside class="downloads-panel" id="downloads-panel" role="region" aria-label="Downloads">
+  <div class="downloads-head"><span id="downloads-title">Downloads</span><small id="downloads-recent">RECENT</small></div>
+  <div class="download-list" id="download-list"><div class="download-empty" id="download-empty">Your downloads will appear here.</div></div>
+</aside>
 <script>
 const NOVA_TRANSLATIONS = __NOVA_TRANSLATIONS__;
-window.novaApplyLocale = function(language){const valid=NOVA_TRANSLATIONS[language]?language:'en';const dict=NOVA_TRANSLATIONS[valid]||NOVA_TRANSLATIONS.en;document.documentElement.lang=valid;document.querySelectorAll('[data-i18n]').forEach(el=>{const key=el.getAttribute('data-i18n');if(key)el.textContent=dict[key]||NOVA_TRANSLATIONS.en[key]||key;});document.querySelectorAll('[data-i18n-placeholder]').forEach(el=>{const key=el.getAttribute('data-i18n-placeholder');if(key)el.setAttribute('placeholder',dict[key]||NOVA_TRANSLATIONS.en[key]||key);});document.querySelectorAll('[data-i18n-title]').forEach(el=>{const key=el.getAttribute('data-i18n-title');if(key)el.setAttribute('title',dict[key]||NOVA_TRANSLATIONS.en[key]||key);});document.querySelectorAll('[data-i18n-aria-label]').forEach(el=>{const key=el.getAttribute('data-i18n-aria-label');if(key)el.setAttribute('aria-label',dict[key]||NOVA_TRANSLATIONS.en[key]||key);});};
+window.novaApplyLocale = function(language){const valid=NOVA_TRANSLATIONS[language]?language:'en';const dict=NOVA_TRANSLATIONS[valid]||NOVA_TRANSLATIONS.en;document.documentElement.lang=valid;document.querySelectorAll('[data-i18n]').forEach(el=>{const key=el.getAttribute('data-i18n');if(key)el.textContent=dict[key]||NOVA_TRANSLATIONS.en[key]||key;});document.querySelectorAll('[data-i18n-placeholder]').forEach(el=>{const key=el.getAttribute('data-i18n-placeholder');if(key)el.setAttribute('placeholder',dict[key]||NOVA_TRANSLATIONS.en[key]||key);});document.querySelectorAll('[data-i18n-title]').forEach(el=>{const key=el.getAttribute('data-i18n-title');if(key)el.setAttribute('title',dict[key]||NOVA_TRANSLATIONS.en[key]||key);});document.querySelectorAll('[data-i18n-aria-label]').forEach(el=>{const key=el.getAttribute('data-i18n-aria-label');if(key)el.setAttribute('aria-label',dict[key]||NOVA_TRANSLATIONS.en[key]||key);});if(typeof renderDownloads==='function')renderDownloads();};
 const address = document.getElementById('address');
 const tabsElement = document.getElementById('tabs');
 function send(action, value = '') {
@@ -131,6 +162,73 @@ function send(action, value = '') {
     window.ipc.postMessage(JSON.stringify({ action, value }));
   }
 }
+const downloadEntries = [];
+const downloadMessages = {
+  en:{title:'Downloads',recent:'RECENT',empty:'Your downloads will appear here.',starting:'Starting download…',complete:'Download complete',failed:'Download failed'},
+  de:{title:'Downloads',recent:'LETZTE DOWNLOADS',empty:'Deine Downloads erscheinen hier.',starting:'Download wird gestartet…',complete:'Download abgeschlossen',failed:'Download fehlgeschlagen'},
+  fr:{title:'Téléchargements',recent:'RÉCENTS',empty:'Tes téléchargements apparaîtront ici.',starting:'Téléchargement en cours…',complete:'Téléchargement terminé',failed:'Échec du téléchargement'},
+  es:{title:'Descargas',recent:'RECIENTES',empty:'Tus descargas aparecerán aquí.',starting:'Iniciando descarga…',complete:'Descarga completada',failed:'Error en la descarga'},
+  it:{title:'Download',recent:'RECENTI',empty:'I download appariranno qui.',starting:'Avvio download…',complete:'Download completato',failed:'Download non riuscito'},
+  nl:{title:'Downloads',recent:'RECENT',empty:'Je downloads verschijnen hier.',starting:'Download starten…',complete:'Download voltooid',failed:'Download mislukt'},
+  pl:{title:'Pobrane',recent:'OSTATNIE',empty:'Pobrane pliki pojawią się tutaj.',starting:'Rozpoczynanie pobierania…',complete:'Pobieranie zakończone',failed:'Pobieranie nie powiodło się'},
+  pt:{title:'Downloads',recent:'RECENTES',empty:'Os downloads aparecerão aqui.',starting:'A iniciar transferência…',complete:'Transferência concluída',failed:'Falha no download'}
+};
+function downloadMessage(key){const lang=document.documentElement.lang||'en';return (downloadMessages[lang]||downloadMessages.en)[key];}
+function downloadName(path,url){
+  const source=String(path||'').trim();
+  if(source){const parts=source.split(/[\\/]/);const name=parts[parts.length-1];if(name)return name;}
+  try{const parsed=new URL(url);const name=decodeURIComponent(parsed.pathname.split('/').filter(Boolean).pop()||'download');return name||'download';}catch(_){return 'download';}
+}
+function toggleDownloads(force){
+  const panel=document.getElementById('downloads-panel');
+  const trigger=document.getElementById('download-trigger');
+  const open=typeof force==='boolean'?force:!panel.classList.contains('open');
+  panel.classList.toggle('open',open);
+  trigger.setAttribute('aria-expanded',String(open));
+}
+function renderDownloads(){
+  const list=document.getElementById('download-list');
+  const badge=document.getElementById('download-count');
+  const activeCount=downloadEntries.filter(item=>item.status==='active').length;
+  badge.textContent=String(activeCount||downloadEntries.length);
+  badge.hidden=downloadEntries.length===0;
+  document.getElementById('downloads-title').textContent=downloadMessage('title');
+  document.getElementById('downloads-recent').textContent=downloadMessage('recent');
+  list.replaceChildren();
+  if(!downloadEntries.length){const empty=document.createElement('div');empty.className='download-empty';empty.textContent=downloadMessage('empty');list.append(empty);return;}
+  for(const item of downloadEntries.slice(0,3)){
+    const row=document.createElement('div');row.className='download-item'+(item.status==='complete'?' complete':item.status==='error'?' error':'');
+    const icon=document.createElement('span');icon.className='download-file-icon';icon.innerHTML='<svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7zM14 3v5h5M10 13h5M10 17h5"/></svg>';
+    const copy=document.createElement('span');copy.className='download-copy';
+    const name=document.createElement('span');name.className='download-name';name.textContent=item.name;
+    const state=document.createElement('span');state.className='download-state'+(item.status==='complete'?' done':item.status==='error'?' failed':'');state.textContent=downloadMessage(item.status==='active'?'starting':item.status==='complete'?'complete':'failed');
+    const progress=document.createElement('span');progress.className='download-progress';const bar=document.createElement('span');progress.append(bar);
+    copy.append(name,state,progress);row.append(icon,copy);
+    if(item.status==='complete'||item.status==='error'){const mark=document.createElement('span');mark.className='download-mark'+(item.status==='error'?' failed':'');mark.textContent=item.status==='complete'?'✓':'!';row.append(mark);}
+    list.append(row);
+  }
+}
+window.novaDownloadEvent=function(event){
+  if(!event||typeof event!=='object')return;
+  const url=String(event.url||'');const path=String(event.path||'');
+  let item=downloadEntries.find(entry=>(path&&entry.path===path)||(!path&&entry.url===url&&entry.status==='active'));
+  if(event.type==='started'){
+    item={url,path,name:downloadName(path,url),status:'active'};
+    downloadEntries.unshift(item);
+  }else if(event.type==='completed'){
+    if(!item){item={url,path,name:downloadName(path,url),status:'active'};downloadEntries.unshift(item);}
+    if(path)item.path=path;
+    item.status=event.success?'complete':'error';
+    if(path)item.name=downloadName(path,url);
+  }else{return;}
+  while(downloadEntries.length>8)downloadEntries.pop();
+  renderDownloads();
+};
+document.addEventListener('pointerdown',(event)=>{
+  const panel=document.getElementById('downloads-panel');
+  const trigger=document.getElementById('download-trigger');
+  if(panel.classList.contains('open')&&!panel.contains(event.target)&&!trigger.contains(event.target))toggleDownloads(false);
+});
 function navigate(value) {
   const trimmed = String(value || '').trim();
   if (!trimmed) return;
@@ -170,6 +268,7 @@ window.novaSync = function(state) {
   }
 };
 window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') toggleDownloads(false);
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') { event.preventDefault(); address.focus(); address.select(); }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 't') { event.preventDefault(); send('new-tab'); }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'w') { event.preventDefault(); send('close-tab'); }
