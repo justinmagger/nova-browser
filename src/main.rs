@@ -2048,15 +2048,17 @@ fn navigate_tab(
                 );
             }
         }
-        AddressTarget::Search(query) => match search_with_nova(&query) {
-            Ok(results) => {
-                let html = search_page_html(&query, &results, &language);
-                if let Err(err) = view.load_html(&html) {
+        AddressTarget::Search(query) => {
+            // Use a real remote search engine directly. The optional local
+            // NOVA Search service previously returned an empty custom page
+            // when it was reachable but had no configured engines/results.
+            // That made ordinary terms (including short queries like "yt")
+            // appear broken. Keep address-bar search independent of it.
+            let mut search_url = match Url::parse("https://duckduckgo.com/") {
+                Ok(url) => url,
+                Err(err) => {
                     set_status(
-                        format!(
-                            "{}: {err}",
-                            localized_text(&language, "status.search_results_failed")
-                        ),
+                        format!("{}: {err}", localized_text(&language, "status.navigation_failed")),
                         chrome,
                         tabs,
                         active,
@@ -2064,61 +2066,31 @@ fn navigate_tab(
                     );
                     return;
                 }
-                if let Some(tab) = tabs.borrow_mut().iter_mut().find(|tab| tab.id == id) {
-                    tab.title = format!("{} – NOVA Search", query);
-                    tab.url = query;
+            };
+            search_url.query_pairs_mut().append_pair("q", &query);
+            match view.load_url(search_url.as_str()) {
+                Ok(()) => {
+                    if let Some(tab) = tabs.borrow_mut().iter_mut().find(|tab| tab.id == id) {
+                        tab.title = format!("{} – Search", query);
+                        tab.url = search_url.to_string();
+                    }
+                    set_status(
+                        format!("Search · {}", search_url.host_str().unwrap_or("DuckDuckGo")),
+                        chrome,
+                        tabs,
+                        active,
+                        status,
+                    );
                 }
-                set_status(
-                    format!(
-                        "NOVA Search · {} {}",
-                        results.len(),
-                        localized_text(&language, "search.results")
-                    ),
-                    chrome,
-                    tabs,
-                    active,
-                    status,
-                );
-            }
-            Err(err) => {
-                // NOVA Search is an optional local service. A missing server
-                // must never make the browser's address-bar search unusable.
-                // Fall back to DuckDuckGo while preserving the original query.
-                let mut fallback = match Url::parse("https://duckduckgo.com/") {
-                    Ok(url) => url,
-                    Err(parse_err) => {
-                        warn!("Could not construct search fallback URL: {parse_err}");
-                        return;
-                    }
-                };
-                fallback.query_pairs_mut().append_pair("q", &query);
-                match view.load_url(fallback.as_str()) {
-                    Ok(()) => {
-                        if let Some(tab) = tabs.borrow_mut().iter_mut().find(|tab| tab.id == id) {
-                            tab.title = format!("{} – Search", query);
-                            tab.url = fallback.to_string();
-                        }
-                        set_status(
-                            "NOVA Search offline · DuckDuckGo".to_string(),
-                            chrome,
-                            tabs,
-                            active,
-                            status,
-                        );
-                    }
-                    Err(load_err) => {
-                        let html = search_error_html(&query, &format!("{err}; fallback failed: {load_err}"), &language);
-                        let _ = view.load_html(&html);
-                        set_status(
-                            localized_text(&language, "status.search_unavailable"),
-                            chrome,
-                            tabs,
-                            active,
-                            status,
-                        );
-                    }
+                Err(err) => {
+                    set_status(
+                        format!("{}: {err}", localized_text(&language, "status.navigation_failed")),
+                        chrome,
+                        tabs,
+                        active,
+                        status,
+                    );
                 }
-                warn!("NOVA Search failed; used web search fallback: {err}");
             }
         },
     }
