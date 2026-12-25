@@ -2784,6 +2784,9 @@ fn make_page_view(
             .with_download_started_handler({
                 let download_library = Arc::clone(library);
                 let download_tabs = Rc::clone(tabs);
+                let download_chrome = Rc::clone(chrome);
+                let download_active = Rc::clone(active);
+                let download_status = Rc::clone(status);
                 move |url, path| {
                     match download_destination(&url, path) {
                         Ok(destination) if destination.is_absolute() => {
@@ -2796,11 +2799,15 @@ fn make_page_view(
                             true
                         }
                         Ok(destination) => {
-                            warn!("NOVA download rejected non-absolute destination: {}", destination.display());
+                            let message = format!("Download could not start: invalid destination {}", destination.display());
+                            warn!("{message}");
+                            set_status(message, &download_chrome, &download_tabs, &download_active, &download_status);
                             false
                         }
                         Err(error) => {
-                            warn!("NOVA download rejected: {error}");
+                            let message = format!("Download could not start: {error}");
+                            warn!("{message}");
+                            set_status(message, &download_chrome, &download_tabs, &download_active, &download_status);
                             false
                         }
                     }
@@ -2809,6 +2816,9 @@ fn make_page_view(
             .with_download_completed_handler({
                 let download_library = Arc::clone(library);
                 let download_tabs = Rc::clone(tabs);
+                let download_chrome = Rc::clone(chrome);
+                let download_active = Rc::clone(active);
+                let download_status = Rc::clone(status);
                 move |url, path, success| {
                     let path_text = path.as_ref().map(|value| value.to_string_lossy().to_string());
                     if let Ok(mut data) = download_library.lock() {
@@ -2823,6 +2833,13 @@ fn make_page_view(
                         }
                     } else {
                         warn!("NOVA download failed: {url}");
+                        set_status(
+                            "Download failed. Check the connection and Downloads folder.",
+                            &download_chrome,
+                            &download_tabs,
+                            &download_active,
+                            &download_status,
+                        );
                     }
                 }
             })
