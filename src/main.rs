@@ -1926,18 +1926,44 @@ fn sync_bookmark_bar(chrome: &SharedChrome, library: &SharedLibrary) {
     }
 }
 
+fn home_payload_for_tab(
+    tabs: &SharedTabs,
+    library: &SharedLibrary,
+    current_id: u64,
+) -> Value {
+    let mut payload = library.lock()
+        .map(|data| data.home_payload())
+        .unwrap_or(Value::Null);
+    let mut open_tabs = {
+        let current = tabs.borrow();
+        current.iter()
+            .filter(|tab| tab.id != current_id && is_http_url(&tab.url))
+            .map(|tab| (tab.id, json!({"title": tab.title, "url": tab.url})))
+            .collect::<Vec<_>>()
+    };
+    open_tabs.sort_by(|left, right| right.0.cmp(&left.0));
+    let values = open_tabs.into_iter()
+        .take(8)
+        .map(|(_, value)| value)
+        .collect::<Vec<_>>();
+    if let Some(object) = payload.as_object_mut() {
+        object.insert("openTabs".to_string(), Value::Array(values));
+    }
+    payload
+}
+
 fn sync_home_pages(tabs: &SharedTabs, library: &SharedLibrary) {
-    let payload = library.lock().map(|data| data.home_payload()).unwrap_or(Value::Null);
-    let Ok(payload) = serde_json::to_string(&payload) else { return };
-    let views = {
+    let home_views = {
         let current = tabs.borrow();
         current.iter()
             .filter(|tab| tab.url == HOME_URL)
-            .map(|tab| Rc::clone(&tab.view))
+            .map(|tab| (tab.id, Rc::clone(&tab.view)))
             .collect::<Vec<_>>()
     };
-    let script = format!("window.novaHomeData && window.novaHomeData({payload});");
-    for view in views {
+    for (id, view) in home_views {
+        let payload = home_payload_for_tab(tabs, library, id);
+        let Ok(payload) = serde_json::to_string(&payload) else { continue };
+        let script = format!("window.novaHomeData && window.novaHomeData({payload});");
         let _ = view.evaluate_script(&script);
     }
 }
