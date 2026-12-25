@@ -101,3 +101,36 @@ NOVA is an early beta prototype, not a hardened consumer browser. Its current re
 The browser shell and application logic are written in Rust, but Wry embeds the system WebKitGTK engine, which is a native dependency rather than a Rust rendering engine. A realistic route toward Brave-level web compatibility is a separately tested migration to a Chromium Embedded Framework runtime using Rust bindings such as the Tauri team's CEF-RS project. That would still embed the native CEF/Chromium runtime; it would not mean Chromium itself is rewritten in Rust. Such a migration is intentionally not mixed into this WebKit hardening change.
 
 NOVA does not yet include Tor routing, comprehensive anti-fingerprinting protections, Chrome-compatible extension support, a password manager/sync service or an independent NOVA crawler/index. Media and website compatibility depend on the installed WebKitGTK version.
+
+## NOVA 0.5.0 · Personal browser workspace
+
+NOVA now includes a local browser library and a refreshed toolbar/home experience.
+
+### Browser library
+- Save and remove bookmarks from the toolbar (Ctrl+D).
+- Organize bookmarks into local folders and open them from the library.
+- Browse, filter and clear local history (Ctrl+H).
+- View finished, failed and active download states, open downloaded files or reveal their folder (Ctrl+J).
+- Restore recently closed pages (Ctrl+Shift+T).
+- Store and restore the open tab session, including pinned tabs and tab groups.
+- Review and forget persistent per-origin website permission decisions.
+
+### Privacy and search
+- Browser data is written separately from the WebKit cookie/profile directory to $XDG_DATA_HOME/nova-browser/browser-data.json (or ~/.local/share/nova-browser/browser-data.json).
+- The data file is written atomically and uses owner-only permissions on Unix-like systems.
+- Search suggestions combine local search/history matches with the optional local SearXNG /autocompleter endpoint. Search queries continue to use NOVA Search; no third-party search engine is substituted.
+- Website permissions are asked per origin. Users can choose one-time or persistent allow/block decisions.
+- NOVA Shield can be paused/resumed for the current site from the toolbar. This adds/removes the current host from the Shield allowlist.
+
+### Downloads and known platform limits
+- Download destination names are sanitized and existing files are not intentionally overwritten.
+- Wry 0.58.2 exposes download-start and download-completed callbacks, but not a byte-progress callback. NOVA therefore shows truthful states (downloading, complete, failed) instead of fabricated percentage values.
+- WebKitGTK content blocking remains a subset of full uBlock Origin/Brave functionality; some advanced filters and some first-party video ads may remain.
+
+### Tab interactions
+- Right-click a tab for pin/unpin, assign/remove a group name, duplicate, or close other unpinned tabs.
+- Tabs and active selection are restored after restarting NOVA.
+- Keyboard shortcuts: Ctrl+D bookmark, Ctrl+H history, Ctrl+J downloads, Ctrl+Shift+T reopen recently closed tab.
+
+### Local data
+Back up or remove browser-data.json only while NOVA is closed. This file does not contain WebKit cookies or website sessions. Clearing website data in the existing settings page remains a separate action and may sign you out.
