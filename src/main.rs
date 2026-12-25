@@ -2840,7 +2840,7 @@ fn make_page_view(
                     );
                 }
             }
-        });
+        })
     } else {
         builder
     };
