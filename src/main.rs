@@ -3954,39 +3954,6 @@ fn main() -> wry::Result<()> {
                         }
                     }
                 }
-                "retry-download" => {
-                    let url = value.trim();
-                    if is_http_url(url) {
-                        let id = next_id_for_ipc.get();
-                        next_id_for_ipc.set(id.saturating_add(1));
-                        let title = Url::parse(url).ok()
-                            .and_then(|parsed| parsed.host_str().map(|host| format!("Download · {host}")))
-                            .unwrap_or_else(|| "Download".to_string());
-                        if let Err(err) = create_tab(
-                            id,
-                            title,
-                            url.to_string(),
-                            false,
-                            String::new(),
-                            &web_context_for_ipc,
-                            &fixed_for_ipc,
-                            &size_for_ipc,
-                            &tabs_for_ipc,
-                            &active_for_ipc,
-                            &chrome_for_ipc,
-                            &status_for_ipc,
-                            &preferences_for_ipc,
-                            &window_for_ipc,
-                            &fullscreen_for_ipc,
-                            &video_fullscreen_for_ipc,
-                            &restore_fullscreen_for_ipc,
-                            &shield_for_ipc,
-                            &library_for_ipc,
-                        ) {
-                            warn!("NOVA download retry could not be opened: {err}");
-                        }
-                    }
-                }
                 "get-library" => {
                     sync_library_pages(&tabs_for_ipc, &library_for_ipc);
                 }
@@ -4046,23 +4013,6 @@ fn main() -> wry::Result<()> {
                 "open-library-item" => {
                     navigate_tab(active_for_ipc.get(), value, &tabs_for_ipc, &active_for_ipc,
                         &chrome_for_ipc, &status_for_ipc, &preferences_for_ipc, &library_for_ipc);
-                }
-                "reopen-closed" => {
-                    let closed = library_for_ipc.lock().ok().and_then(|mut data| data.take_last_closed_tab());
-                    if let Some(closed) = closed {
-                        let id = next_id_for_ipc.get();
-                        next_id_for_ipc.set(id.saturating_add(1));
-                        if let Err(err) = create_tab(
-                            id, closed.title, closed.url, closed.pinned, closed.group,
-                            &web_context_for_ipc, &fixed_for_ipc, &size_for_ipc, &tabs_for_ipc,
-                            &active_for_ipc, &chrome_for_ipc, &status_for_ipc, &preferences_for_ipc,
-                            &window_for_ipc, &fullscreen_for_ipc, &video_fullscreen_for_ipc,
-                            &restore_fullscreen_for_ipc, &shield_for_ipc, &library_for_ipc,
-                        ) {
-                            warn!("Closed NOVA tab could not be restored: {err}");
-                        }
-                    }
-                    sync_library_pages(&tabs_for_ipc, &library_for_ipc);
                 }
                 "open-download" => open_download_path(value, false),
                 "show-download" => open_download_path(value, true),
@@ -4746,7 +4696,7 @@ mod tests {
     fn shield_initialization_contains_popup_and_youtube_protections() {
         let script = adblock_initialization_script(&BrowserPrefs::default());
         assert!(script.contains("\"blockPopups\":true"));
-        assert!(script.contains("youtube.com"));
+        assert!(script.contains("youtube\\.com"));
         assert!(script.contains("trySkipAd"));
     }
 
@@ -4845,7 +4795,7 @@ mod tests {
 
     #[test]
     fn adblock_script_contains_balanced_domains_and_allowlist() {
-        let mut prefs = super::BrowserPrefs::default();
+        let prefs = super::BrowserPrefs::default();
         prefs.adblock_allowlist = "example.com".to_string();
         let script = super::adblock_initialization_script(&prefs);
         assert!(script.contains("doubleclick.net"));
