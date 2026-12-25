@@ -239,8 +239,11 @@ window.novaStatus = function(value) {
 window.novaSync = function(state) {
   if (!state || typeof state !== 'object') return;
   const current = String(state.address || '');
-  if (document.activeElement !== address && current !== 'nova://start') address.value = current;
-  if (current === 'nova://start') address.value = '';
+  // Keep the user's in-progress input even while the active tab is the
+  // start page. The host syncs status and tab metadata frequently.
+  if (document.activeElement !== address) {
+    address.value = current === 'nova://start' ? '' : current;
+  }
   const status = document.getElementById('status');
   status.textContent = String(state.status || NOVA_TRANSLATIONS[document.documentElement.lang]['chrome.ready'] || NOVA_TRANSLATIONS.en['chrome.ready']).replace(/\s+/g, ' ').slice(0, 100);
   // Reconcile tab buttons by stable id instead of destroying and recreating
