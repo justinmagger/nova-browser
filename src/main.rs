@@ -3404,6 +3404,164 @@ fn main() -> wry::Result<()> {
                         &library_for_ipc,
                     );
                 }
+                "search-suggestions" => {
+                    let suggestions = search_suggestions(value, &library_for_ipc);
+                    if let Ok(encoded) = serde_json::to_string(&suggestions) {
+                        if let Some(view) = chrome_for_ipc.borrow().clone() {
+                            let script = format!("window.novaSuggestions && window.novaSuggestions({encoded});");
+                            let _ = view.evaluate_script(&script);
+                        }
+                    }
+                }
+                "get-library" => {
+                    send_library_to_chrome(&chrome_for_ipc, &library_for_ipc, value);
+                }
+                "bookmark-current" => {
+                    let current = {
+                        let current_tabs = tabs_for_ipc.borrow();
+                        current_tabs.iter().find(|tab| tab.id == active_for_ipc.get())
+                            .map(|tab| (tab.url.clone(), tab.title.clone()))
+                    };
+                    if let Some((url, title)) = current {
+                        if is_http_url(&url) {
+                            if let Ok(mut data) = library_for_ipc.lock() {
+                                if data.is_bookmarked(&url) {
+                                    data.remove_bookmark(&url);
+                                    set_status("Lesezeichen entfernt", &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc);
+                                } else {
+                                    data.add_bookmark(&url, &title, None);
+                                    set_status("Lesezeichen gespeichert", &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc);
+                                }
+                            }
+                            sync_bookmark_bar(&chrome_for_ipc, &library_for_ipc);
+                        }
+                    }
+                }
+                "remove-bookmark" => {
+                    if let Ok(mut data) = library_for_ipc.lock() { data.remove_bookmark(value); }
+                    sync_bookmark_bar(&chrome_for_ipc, &library_for_ipc);
+                    send_library_to_chrome(&chrome_for_ipc, &library_for_ipc, "bookmarks");
+                }
+                "add-folder" => {
+                    if let Ok(mut data) = library_for_ipc.lock() { data.add_folder(value); }
+                    send_library_to_chrome(&chrome_for_ipc, &library_for_ipc, "bookmarks");
+                }
+                "move-bookmark" => {
+                    if let Ok(payload) = serde_json::from_str::<Value>(value) {
+                        let url = payload.get("url").and_then(Value::as_str).unwrap_or("");
+                        let folder = payload.get("folder").and_then(Value::as_str).unwrap_or("");
+                        if let Ok(mut data) = library_for_ipc.lock() { data.move_bookmark(url, folder); }
+                    }
+                    sync_bookmark_bar(&chrome_for_ipc, &library_for_ipc);
+                    send_library_to_chrome(&chrome_for_ipc, &library_for_ipc, "bookmarks");
+                }
+                "clear-history" => {
+                    if let Ok(mut data) = library_for_ipc.lock() { data.clear_history(); }
+                    send_library_to_chrome(&chrome_for_ipc, &library_for_ipc, "history");
+                }
+                "clear-downloads" => {
+                    if let Ok(mut data) = library_for_ipc.lock() { data.clear_downloads(); }
+                    send_library_to_chrome(&chrome_for_ipc, &library_for_ipc, "downloads");
+                }
+                "open-library-item" => {
+                    navigate_tab(active_for_ipc.get(), value, &tabs_for_ipc, &active_for_ipc,
+                        &chrome_for_ipc, &status_for_ipc, &preferences_for_ipc, &library_for_ipc);
+                }
+                "reopen-closed" => {
+                    let closed = library_for_ipc.lock().ok().and_then(|mut data| data.take_last_closed_tab());
+                    if let Some(closed) = closed {
+                        let id = next_id_for_ipc.get();
+                        next_id_for_ipc.set(id.saturating_add(1));
+                        if let Err(err) = create_tab(
+                            id, closed.title, closed.url, closed.pinned, closed.group,
+                            &web_context_for_ipc, &fixed_for_ipc, &size_for_ipc, &tabs_for_ipc,
+                            &active_for_ipc, &chrome_for_ipc, &status_for_ipc, &preferences_for_ipc,
+                            &window_for_ipc, &fullscreen_for_ipc, &video_fullscreen_for_ipc,
+                            &restore_fullscreen_for_ipc, &shield_for_ipc, &library_for_ipc,
+                        ) {
+                            warn!("Closed NOVA tab could not be restored: {err}");
+                        }
+                    }
+                    send_library_to_chrome(&chrome_for_ipc, &library_for_ipc, "closed");
+                }
+                "open-download" => open_download_path(value, false),
+                "show-download" => open_download_path(value, true),
+                "forget-permission" => {
+                    if let Ok(payload) = serde_json::from_str::<Value>(value) {
+                        let origin = payload.get("origin").and_then(Value::as_str).unwrap_or("");
+                        let kind = payload.get("kind").and_then(Value::as_str).unwrap_or("");
+                        if let Ok(mut data) = library_for_ipc.lock() { data.forget_permission(origin, kind); }
+                    }
+                    send_library_to_chrome(&chrome_for_ipc, &library_for_ipc, "permissions");
+                }
+                "toggle-site-shield" => toggle_site_shield(
+                    &tabs_for_ipc, &active_for_ipc, &preferences_for_ipc, &shield_for_ipc,
+                    &chrome_for_ipc, &status_for_ipc,
+                ),
+                "toggle-pin" => {
+                    if let Ok(id) = value.parse::<u64>() {
+                        if let Some(tab) = tabs_for_ipc.borrow_mut().iter_mut().find(|tab| tab.id == id) {
+                            tab.pinned = !tab.pinned;
+                        }
+                        tabs_for_ipc.borrow_mut().sort_by_key(|tab| !tab.pinned);
+                        persist_session(&tabs_for_ipc, &active_for_ipc, &library_for_ipc);
+                    }
+                }
+                "set-tab-group" => {
+                    if let Ok(payload) = serde_json::from_str::<Value>(value) {
+                        let id = payload.get("id").and_then(Value::as_u64);
+                        let group = payload.get("group").and_then(Value::as_str).unwrap_or("").trim();
+                        if let Some(id) = id {
+                            if let Some(tab) = tabs_for_ipc.borrow_mut().iter_mut().find(|tab| tab.id == id) {
+                                tab.group = group.chars().take(32).collect();
+                            }
+                            persist_session(&tabs_for_ipc, &active_for_ipc, &library_for_ipc);
+                        }
+                    }
+                }
+                "duplicate-tab" => {
+                    if let Ok(id) = value.parse::<u64>() {
+                        let details = {
+                            let current = tabs_for_ipc.borrow();
+                            current.iter().find(|tab| tab.id == id)
+                                .map(|tab| (tab.title.clone(), tab.url.clone(), tab.pinned, tab.group.clone()))
+                        };
+                        if let Some((title, url, pinned, group)) = details {
+                            let id = next_id_for_ipc.get();
+                            next_id_for_ipc.set(id.saturating_add(1));
+                            let restore_url = if is_http_url(&url) { url } else { HOME_URL.to_string() };
+                            if let Err(err) = create_tab(
+                                id, title, restore_url, pinned, group, &web_context_for_ipc,
+                                &fixed_for_ipc, &size_for_ipc, &tabs_for_ipc, &active_for_ipc,
+                                &chrome_for_ipc, &status_for_ipc, &preferences_for_ipc,
+                                &window_for_ipc, &fullscreen_for_ipc, &video_fullscreen_for_ipc,
+                                &restore_fullscreen_for_ipc, &shield_for_ipc, &library_for_ipc,
+                            ) {
+                                warn!("Tab could not be duplicated: {err}");
+                            }
+                        }
+                    }
+                }
+                "close-other-tabs" => {
+                    if let Ok(keep_id) = value.parse::<u64>() {
+                        let closed = {
+                            let current = tabs_for_ipc.borrow();
+                            current.iter().filter(|tab| tab.id != keep_id && !tab.pinned)
+                                .map(|tab| ClosedTab { url: tab.url.clone(), title: tab.title.clone(),
+                                    closed_at: 0, pinned: tab.pinned, group: tab.group.clone() })
+                                .collect::<Vec<_>>()
+                        };
+                        if let Ok(mut data) = library_for_ipc.lock() {
+                            for tab in closed { data.record_closed_tab(tab); }
+                        }
+                        tabs_for_ipc.borrow_mut().retain(|tab| tab.id == keep_id || tab.pinned);
+                        active_for_ipc.set(keep_id);
+                        update_visibility(&tabs_for_ipc, keep_id);
+                        resize_webviews(size_for_ipc.get(), &chrome_for_ipc, &tabs_for_ipc,
+                            &active_for_ipc, &video_fullscreen_for_ipc);
+                        persist_session(&tabs_for_ipc, &active_for_ipc, &library_for_ipc);
+                    }
+                }
                 "back" => {
                     let active_view = {
                         let current_tabs = tabs_for_ipc.borrow();
@@ -3453,6 +3611,7 @@ fn main() -> wry::Result<()> {
                         &status_for_ipc,
                         &preferences_for_ipc,
                     );
+                    persist_session(&tabs_for_ipc, &active_for_ipc, &library_for_ipc);
                 }
                 "open-settings" => {
                     let id = next_id_for_ipc.get();
