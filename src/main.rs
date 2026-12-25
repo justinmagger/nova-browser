@@ -2048,17 +2048,15 @@ fn navigate_tab(
                 );
             }
         }
-        AddressTarget::Search(query) => {
-            // Use a real remote search engine directly. The optional local
-            // NOVA Search service previously returned an empty custom page
-            // when it was reachable but had no configured engines/results.
-            // That made ordinary terms (including short queries like "yt")
-            // appear broken. Keep address-bar search independent of it.
-            let mut search_url = match Url::parse("https://duckduckgo.com/") {
-                Ok(url) => url,
-                Err(err) => {
+        AddressTarget::Search(query) => match search_with_nova(&query) {
+            Ok(results) => {
+                let html = search_page_html(&query, &results, &language);
+                if let Err(err) = view.load_html(&html) {
                     set_status(
-                        format!("{}: {err}", localized_text(&language, "status.navigation_failed")),
+                        format!(
+                            "{}: {err}",
+                            localized_text(&language, "status.search_results_failed")
+                        ),
                         chrome,
                         tabs,
                         active,
@@ -2066,31 +2064,39 @@ fn navigate_tab(
                     );
                     return;
                 }
-            };
-            search_url.query_pairs_mut().append_pair("q", &query);
-            match view.load_url(search_url.as_str()) {
-                Ok(()) => {
-                    if let Some(tab) = tabs.borrow_mut().iter_mut().find(|tab| tab.id == id) {
-                        tab.title = format!("{} – Search", query);
-                        tab.url = search_url.to_string();
-                    }
-                    set_status(
-                        format!("Search · {}", search_url.host_str().unwrap_or("DuckDuckGo")),
-                        chrome,
-                        tabs,
-                        active,
-                        status,
-                    );
+                if let Some(tab) = tabs.borrow_mut().iter_mut().find(|tab| tab.id == id) {
+                    tab.title = format!("{} – NOVA Search", query);
+                    tab.url = query.clone();
                 }
-                Err(err) => {
-                    set_status(
-                        format!("{}: {err}", localized_text(&language, "status.navigation_failed")),
-                        chrome,
-                        tabs,
-                        active,
-                        status,
-                    );
+                set_status(
+                    format!(
+                        "NOVA Search · {} {}",
+                        results.len(),
+                        localized_text(&language, "search.results")
+                    ),
+                    chrome,
+                    tabs,
+                    active,
+                    status,
+                );
+            }
+            Err(err) => {
+                let html = search_error_html(&query, &err, &language);
+                if let Err(load_err) = view.load_html(&html) {
+                    warn!("NOVA Search error page could not be loaded: {load_err}; original error: {err}");
                 }
+                if let Some(tab) = tabs.borrow_mut().iter_mut().find(|tab| tab.id == id) {
+                    tab.title = localized_text(&language, "search.tab_title");
+                    tab.url = query.clone();
+                }
+                set_status(
+                    localized_text(&language, "status.search_unavailable"),
+                    chrome,
+                    tabs,
+                    active,
+                    status,
+                );
+                warn!("NOVA Search failed: {err}");
             }
         },
     }
