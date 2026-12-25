@@ -50,7 +50,9 @@
 
   <div class="section-label" data-i18n="settings.privacy_section">PRIVACY & DATA</div>
   <p class="note" data-i18n="settings.privacy_desc">NOVA stores persistent cookies and website data locally. Supported sign-ins can survive browser restarts. Session-only logins may still expire.</p>
-  <section class="card"><div class="action-row"><div class="setting-copy"><div class="setting-title" data-i18n="settings.clear_title">Clear website data</div><div class="setting-desc" data-i18n="settings.clear_desc">Delete cookies, sign-in sessions, cache and local website data. You will be signed out of websites.</div></div><button class="action-button danger" onclick="send('clear-data')" data-i18n="settings.clear_button">Clear data</button></div></section>
+  <section class="card">
+    <div class="setting"><div class="setting-copy"><div class="setting-title" data-i18n="settings.block_popups">Block pop-up windows</div><div class="setting-desc" data-i18n="settings.block_popups_desc">Prevent websites from opening new windows and tabs automatically. Disable this only for sites that need pop-up sign-in or checkout flows.</div></div><label class="switch"><input type="checkbox" __BLOCK_POPUPS__ onchange="setPreference('block_popups',this.checked)"><span class="track"></span></label></div>
+    <div class="action-row"><div class="setting-copy"><div class="setting-title" data-i18n="settings.clear_title">Clear website data</div><div class="setting-desc" data-i18n="settings.clear_desc">Delete cookies, sign-in sessions, cache and local website data. You will be signed out of websites.</div></div><button class="action-button danger" onclick="send('clear-data')" data-i18n="settings.clear_button">Clear data</button></div></section>
 
   <div class="section-label" data-i18n="settings.shortcuts_section">KEYBOARD SHORTCUTS</div>
   <section class="card"><div class="shortcuts">
