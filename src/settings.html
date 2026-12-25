@@ -46,6 +46,13 @@
     <div class="setting"><div class="setting-copy"><div class="setting-title" data-i18n="settings.shield_turtlecute">Additional community host list</div><div class="setting-desc" data-i18n="settings.shield_turtlecute_desc">Optional Turtlecute test/host list. Downloaded only when enabled; it has separate CC BY-NC-SA 4.0 terms and is intended for non-commercial use. Restart NOVA after changing this option.</div></div><label class="switch"><input type="checkbox" __ADBLOCK_TURTLECUTE__ onchange="setPreference('adblock_turtlecute_list',this.checked)"><span class="track"></span></label></div>
     <div class="shield-stats"><div class="shield-stat"><strong>__SHIELD_NATIVE_RULES__</strong><span data-i18n="settings.shield_native_rules">Active native WebKit rules</span></div><div class="shield-stat"><strong>__SHIELD_CONVERTED_FILTERS__</strong><span data-i18n="settings.shield_converted_filters">Filter-list rules converted</span></div></div>
     <div class="allowlist-wrap"><div class="setting-title" data-i18n="settings.allowlist_title">Exceptions / allowlist</div><p class="setting-desc" data-i18n="settings.allowlist_desc">One domain per line. Ads and trackers are allowed on these sites. Example: example.com</p><textarea id="adblock-allowlist" spellcheck="false" placeholder="example.com">__ADBLOCK_ALLOWLIST__</textarea><div class="allowlist-actions"><button class="action-button" onclick="saveAllowlist()" data-i18n="settings.save_allowlist">Save exceptions</button></div><p class="note" data-i18n="settings.allowlist_hint">NOVA Shield compiles EasyList, EasyPrivacy, uBlock filters, EasyList Germany, Brave Unbreak and Peter Lowe into native WebKit network and supported cosmetic rules. URLhaus and uBlock badware/resource-abuse lists add malicious-site protection. Optional Fanboy Annoyance, EasyList Cookie and uBlock Annoyances lists add cosmetic filtering. Lists refresh every 24 hours; the last good cache is retained if downloads fail. WebKit cannot represent every uBlock/ABP feature (including many redirects, CSP rules, parameter removals, procedural filters and scriptlets), so some ads—including some YouTube ads—may remain. Reload tabs after changing settings.</p></div>
+    <div class="allowlist-wrap">
+      <div class="setting-title" data-i18n="settings.custom_filters_title">Custom filter rules</div>
+      <p class="setting-desc" data-i18n="settings.custom_filters_desc">Add one ABP/uBlock-compatible filter rule per line. NOVA applies rules that its adblock engine and WebKit can represent; unsupported features are ignored.</p>
+      <textarea id="adblock-custom-filters" rows="8" spellcheck="false" placeholder="||ads.example^&#10;example.com##.ad-banner">__ADBLOCK_CUSTOM_FILTERS__</textarea>
+      <div class="allowlist-actions"><button class="action-button" onclick="saveCustomFilters()" data-i18n="settings.save_custom_filters">Save custom rules</button></div>
+      <p class="note" data-i18n="settings.custom_filters_hint">Examples: ||ads.example^ and example.com##.ad-banner. Maximum 1 MiB / 20,000 lines. Reload tabs after saving.</p>
+    </div>
   </section>
 
   <div class="section-label" data-i18n="settings.privacy_section">PRIVACY & DATA</div>
@@ -73,6 +80,7 @@ function send(action,value=''){if(window.ipc&&typeof window.ipc.postMessage==='f
 function setPreference(key,enabled){if(window.ipc&&typeof window.ipc.postMessage==='function')window.ipc.postMessage(JSON.stringify({action:'set-preference',key,enabled}));}
 function setLanguage(language){send('set-language',language);}
 function saveAllowlist(){send('set-adblock-allowlist',document.getElementById('adblock-allowlist').value);}
+function saveCustomFilters(){send('set-adblock-custom-filters',document.getElementById('adblock-custom-filters').value);}
 applyLocale('__CURRENT_LANGUAGE__');
 </script>
 </body></html>
