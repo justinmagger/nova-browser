@@ -4,7 +4,7 @@ NOVA is an experimental Linux desktop browser written in Rust using Tao, Wry and
 
 ## NOVA Shield
 
-NOVA Shield uses Brave's open-source `adblock-rust` engine for native network filtering and URL-aware cosmetic filtering. Supported network rules are exported to WebKitGTK's native content-blocking format; URL-specific hide selectors and generic class/id selectors are computed by the same `adblock-rust` Engine and applied through a bounded document-start IPC pipeline. This adds genuine cosmetic filtering on top of native network rules, while unsupported procedural/scriptlet features remain limited.
+NOVA Shield uses Brave's open-source `adblock-rust` engine for native network filtering and URL-aware cosmetic filtering. Supported network rules are exported to WebKitGTK's native content-blocking format; URL-specific hide selectors are computed by the same `adblock-rust` Engine and applied by NOVA's native page-load handler. Ordinary pages do not run generic class/id DOM discovery, per-request JavaScript wrappers or page-wide mutation observers. Unsupported procedural/scriptlet features remain limited.
 
 ### Filter subscriptions
 
@@ -44,7 +44,7 @@ Settings include a global on/off switch, Balanced and Strict modes, optional ann
 
 `adblock-rust` is the Rust engine used by Brave and supports network rules, cosmetic filters and uBlock Origin syntax extensions. However, NOVA combines EasyList-family and uBlock Origin subscriptions using Brave's `adblock-rust`, then exports the rules that WebKit's native content-blocking format can represent. Advanced redirects, CSP, parameter-removal rules, many full-regex rules, procedural cosmetic rules and `+js` scriptlets cannot all be represented and are omitted. WebKit's content-blocker does not provide the full dynamic filtering/scriptlet system of uBlock Origin or Brave Shields. YouTube ads can still appear when delivery changes or ads are served through first-party/player paths. NOVA also attempts to click available skip controls, close ad overlays and temporarily accelerate ad segments, but this best-effort helper can break when YouTube changes its player and is not a guarantee of permanent ad removal.
 
-The active rule statistics in Settings show compiled native rules and converted source rules, not a count of individual blocked network requests. Cosmetic rules are computed per URL. NOVA deliberately avoids page-wide generic class/id discovery and MutationObserver-based resource rescans on every page because those add JavaScript work to normal sites and browser benchmarks.
+The active rule statistics in Settings show compiled native rules and converted source rules, not a count of individual blocked network requests. Cosmetic rules are computed per URL and applied from NOVA's native page-load callback. Normal pages do not run page-wide class/id discovery, mutation observers or per-request fetch/XHR/beacon interceptors; request blocking stays in WebKit's compiled native filter.
 
 ## Third-party filter-list notices
 
@@ -81,7 +81,7 @@ Or use `./run.fish` (uses XWayland for the tested CachyOS Wayland setup when `DI
 
 ## Responsiveness
 
-The browser shell updates status text independently from the tab strip, reconciles tab buttons by stable IDs instead of recreating them on every synchronization, resizes only the active page WebView, batches dynamic DOM fallback scans, and refreshes filter subscriptions off the UI thread.
+The browser shell updates status text independently from the tab strip, reconciles tab buttons by stable IDs instead of recreating them on every synchronization, resizes only the active page WebView, avoids page-wide DOM sweeps and per-request JavaScript filtering, and refreshes filter subscriptions off the UI thread.
 
 ## Persistent website sessions
 
