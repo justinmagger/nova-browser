@@ -199,9 +199,12 @@ window.novaShieldSiteState = function(state) {
   const button = document.getElementById('shield-button');
   if (!button) return;
   const paused = !!(state && state.paused);
-  button.title = paused ? 'Resume NOVA Shield on ' + (state.host || 'this site') : 'Pause NOVA Shield on ' + ((state && state.host) || 'this site');
+  button.title = state && state.globallyEnabled === false
+    ? 'NOVA Shield is disabled globally'
+    : (paused ? 'Resume NOVA Shield on ' + (state.host || 'this site') : 'Pause NOVA Shield on ' + ((state && state.host) || 'this site'));
   button.style.color = paused ? '#ffca95' : '#8ee4dc';
   button.style.background = paused ? 'rgba(255,175,112,.12)' : 'transparent';
+  button.disabled = !!(state && state.globallyEnabled === false);
 };
 window.novaApplyPreferences = function(prefs) {
   if (!prefs || typeof prefs !== 'object') return;
