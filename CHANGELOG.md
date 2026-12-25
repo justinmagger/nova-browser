@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.5.0 (unreleased)
+
+- Fixed address-bar drafts being discarded on transient WebKit focus loss or tab URL synchronization; drafts now remain until explicit navigation, Escape or an outside click.
+- Hardened shared-context downloads with one managed destination handler, actual writable-directory probes, fallback folders and visible start/failure diagnostics.
+- Improved permission prompts with the committed page origin and a modal dialog attached to the NOVA window.
+- Improved bookmark toggling by reading the live WebKit URL/title rather than relying only on cached tab metadata; failures are now reported in the status bar.
+- Removed page-wide DOM scans, generic class/id harvesting and per-request fetch/XHR/beacon JavaScript wrappers from NOVA Shield's normal-page path; retained native WebKit network rules, URL-specific cosmetic filters applied at page load, and the YouTube-only helper to reduce browser benchmark overhead.
+- Added HaGeZi Multi Pro Mini to Strict mode for broader network/domain coverage; its GPL-3.0 list remains a runtime download with separate upstream terms.
+
+- Added an atomic local browser library for bookmarks, folders, history, search history, downloads, closed tabs, permissions and session state.
+- Added a dedicated library page with bookmark folder filtering, bookmark organization, history/download cleanup, file reveal/open, download retry and permission management.
+- Added toolbar controls for bookmarking, library/history/download access and site-level NOVA Shield exceptions.
+- Added immediate local-history and asynchronous local SearXNG autocomplete suggestions to the address bar and start page, plus !yt, !w, !gh and !r search shortcuts.
+- Personalized the start page with saved bookmarks, recent and most-visited pages; added up to 16 editable custom shortcut tiles with remove actions.
+- Moved NOVA Search requests off the GTK/WebKit UI thread and added a web-search fallback only when local NOVA Search is unavailable.
+- Added website permission prompts with one-time and persistent allow/block choices.
+- Added session restoration, pinned tabs, tab groups, duplicate/close-other actions and recently closed tab restoration.
+- Added keyboard shortcuts for bookmarks, history, downloads and recently closed tabs.
+- Kept browser library data separate from the WebKit cookie/profile directory; use owner-only Unix file permissions and atomic writes.
+- Added tests for local library serialization, URL validation and suggestion behavior.
+- Download manager records actual WebKit lifecycle state, live bytes written, completed file sizes and retry actions; total-byte percentages are unavailable from the current Wry API.
+
+
+## 0.4.12 (unreleased)
+
+- Restricted page-originated IPC: ordinary websites can no longer change browser preferences, change the language, clear browser data or invoke settings actions.
+- Limited cosmetic-filter IPC to real HTTP(S) page URLs and blocked top-level `data:` navigations.
+- Added a default-deny WebView permission policy until NOVA has a user-facing per-site permission manager.
+- Added managed download handling: sanitize suggested filenames, use the user's XDG Downloads directory and avoid intentionally overwriting existing files.
+- Added a native, configurable pop-up blocker (enabled by default) for `window.open()` requests.
+- Added a custom ABP/uBlock-compatible rule editor with persistent preferences, input limits and immediate Shield recompilation.
+- Bound filter-list downloads to 40 MiB while streaming, require recognizable filter syntax and retain the last good cache on failure.
+- Added tests for IPC authorization, filter-list validation and download path handling.
+- Added GitHub Actions Linux CI for formatting, cargo check and unit tests.
+- Avoided rebuilding the complete browser tab strip for status-only updates; tab buttons are reconciled by stable ID.
+- Limited resize work to the active WebView instead of iterating every retained tab.
+- Batched and bounded dynamic DOM fallback scans and deferred the initial scan until the page is idle.
+- Moved remote filter-list refresh off the startup/UI thread and recompile/re-attach Shield after the worker finishes.
+- Added AdGuard Base and Tracking Protection subscriptions to the default Shield set.
+- Extended popup protection to intercept scripted `window.open()` calls while preserving live preference changes.
+- Added best-effort YouTube skip-button, ad-overlay and temporary ad-speed handling that respects Shield and the per-site allowlist; this is not a guarantee because YouTube's first-party ad delivery and player changes limit WebKit-based blocking.
+
 ## 0.4.11
 
 - Added URL-aware cosmetic filtering through Brave's `adblock-rust` Engine.

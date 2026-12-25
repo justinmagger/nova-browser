@@ -11,11 +11,14 @@ use std::{
     ffi::CString,
     fs,
     future::Future,
+    io::Read,
     path::{Path, PathBuf},
     pin::Pin,
     ptr::NonNull,
     rc::Rc,
-    time::Duration,
+    process::Command,
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tao::{
     event::{Event, WindowEvent},
@@ -33,15 +36,20 @@ use webkit2gtk::{
     },
 };
 use wry::{
-    Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix,
+    PermissionKind, PermissionResponse, Rect, WebContext, WebView, WebViewBuilder,
+    WebViewBuilderExtUnix, WebViewExtUnix,
     dpi::{LogicalPosition, LogicalSize},
 };
+
+mod library;
+use library::{BrowserLibrary, ClosedTab, SessionTab, is_http_url};
 
 const CHROME_HEIGHT: u32 = 136;
 const HOME_URL: &str = "nova://start";
 const HOME_HTML: &str = include_str!("home.html");
 const CHROME_HTML: &str = include_str!("ui.html");
 const SETTINGS_HTML: &str = include_str!("settings.html");
+const LIBRARY_HTML: &str = include_str!("library.html");
 const LOCALE_CATALOG: &str = include_str!("locales.json");
 const SUPPORTED_LANGUAGES: &[&str] = &["en", "de", "fr", "es", "it", "nl", "pl", "pt"];
 
@@ -53,6 +61,7 @@ type SharedActive = Rc<Cell<u64>>;
 type SharedPrefs = Rc<RefCell<BrowserPrefs>>;
 type SharedWebContext = Rc<RefCell<WebContext>>;
 type SharedShield = Rc<RefCell<ShieldRuntime>>;
+type SharedLibrary = Arc<Mutex<BrowserLibrary>>;
 
 // webkit2gtk-rs 3.1.0 does not generate Rust wrappers for
 // WebKitUserContentFilter(Store), and omits UserContentManager::add_filter.
@@ -180,10 +189,12 @@ struct BrowserPrefs {
     adblock_enabled: bool,
     adblock_mode: String,
     adblock_allowlist: String,
+    custom_filter_rules: String,
     adblock_annoyances: bool,
     adblock_anti_adblock: bool,
     adblock_malware: bool,
     adblock_turtlecute_list: bool,
+    block_popups: bool,
     language: String,
 }
 
@@ -197,10 +208,12 @@ impl Default for BrowserPrefs {
             adblock_enabled: true,
             adblock_mode: "balanced".to_string(),
             adblock_allowlist: String::new(),
+            custom_filter_rules: String::new(),
             adblock_annoyances: false,
             adblock_anti_adblock: true,
             adblock_malware: true,
             adblock_turtlecute_list: false,
+            block_popups: true,
             language: "en".to_string(),
         }
     }
@@ -258,6 +271,11 @@ fn load_preferences() -> BrowserPrefs {
         .unwrap_or("")
         .to_string();
     prefs.adblock_allowlist = sanitize_allowlist(&prefs.adblock_allowlist);
+    prefs.custom_filter_rules = value
+        .get("custom_filter_rules")
+        .and_then(Value::as_str)
+        .map(sanitize_custom_filter_rules)
+        .unwrap_or_default();
     prefs.adblock_annoyances = value
         .get("adblock_annoyances")
         .and_then(Value::as_bool)
@@ -274,6 +292,10 @@ fn load_preferences() -> BrowserPrefs {
         .get("adblock_turtlecute_list")
         .and_then(Value::as_bool)
         .unwrap_or(prefs.adblock_turtlecute_list);
+    prefs.block_popups = value
+        .get("block_popups")
+        .and_then(Value::as_bool)
+        .unwrap_or(prefs.block_popups);
     prefs.language = value
         .get("language")
         .and_then(Value::as_str)
@@ -299,10 +321,12 @@ fn save_preferences(prefs: BrowserPrefs) {
         "adblock_enabled": prefs.adblock_enabled,
         "adblock_mode": prefs.adblock_mode,
         "adblock_allowlist": prefs.adblock_allowlist,
+        "custom_filter_rules": prefs.custom_filter_rules,
         "adblock_annoyances": prefs.adblock_annoyances,
         "adblock_anti_adblock": prefs.adblock_anti_adblock,
         "adblock_malware": prefs.adblock_malware,
         "adblock_turtlecute_list": prefs.adblock_turtlecute_list,
+        "block_popups": prefs.block_popups,
         "language": prefs.language,
     });
     match serde_json::to_string_pretty(&value) {
@@ -394,6 +418,21 @@ fn localized_home_html(language: &str) -> String {
         .replace("__CURRENT_LANGUAGE__", safe_language)
 }
 
+fn localized_library_html(language: &str, section: &str) -> String {
+    let safe_language = if SUPPORTED_LANGUAGES.contains(&language) {
+        language
+    } else {
+        "en"
+    };
+    let safe_section = match section {
+        "history" | "downloads" | "closed" | "permissions" => section,
+        _ => "bookmarks",
+    };
+    LIBRARY_HTML
+        .replace("__CURRENT_LANGUAGE__", safe_language)
+        .replace("__START_SECTION__", safe_section)
+}
+
 fn update_language(prefs: &SharedPrefs, language: &str) -> Option<BrowserPrefs> {
     if !SUPPORTED_LANGUAGES.contains(&language) {
         return None;
@@ -483,6 +522,10 @@ fn settings_page_html(
             },
         )
         .replace(
+            "__BLOCK_POPUPS__",
+            if prefs.block_popups { "checked" } else { "" },
+        )
+        .replace(
             "__ADBLOCK_BALANCED__",
             if prefs.adblock_mode == "balanced" {
                 "selected"
@@ -501,6 +544,10 @@ fn settings_page_html(
         .replace(
             "__ADBLOCK_ALLOWLIST__",
             &escape_html(&prefs.adblock_allowlist),
+        )
+        .replace(
+            "__ADBLOCK_CUSTOM_FILTERS__",
+            &escape_html(&prefs.custom_filter_rules),
         )
         .replace("__NOVA_TRANSLATIONS__", &locale_catalog_json())
         .replace(
@@ -544,6 +591,7 @@ fn set_preference(prefs: &SharedPrefs, chrome: &SharedChrome, key: &str, enabled
             "adblock_anti_adblock" => current.adblock_anti_adblock = enabled,
             "adblock_malware" => current.adblock_malware = enabled,
             "adblock_turtlecute_list" => current.adblock_turtlecute_list = enabled,
+            "block_popups" => current.block_popups = enabled,
             _ => {
                 warn!("Unbekannte NOVA-Einstellung: {key}");
                 return;
@@ -648,6 +696,48 @@ fn sanitize_allowlist(raw: &str) -> String {
     domains.join("\n")
 }
 
+const MAX_CUSTOM_FILTER_BYTES: usize = 1024 * 1024;
+const MAX_CUSTOM_FILTER_LINES: usize = 20_000;
+const MAX_CUSTOM_FILTER_LINE_BYTES: usize = 4_096;
+
+fn sanitize_custom_filter_rules(raw: &str) -> String {
+    let mut output = String::new();
+    for raw_line in raw.lines().take(MAX_CUSTOM_FILTER_LINES) {
+        let line = raw_line.trim();
+        if line.is_empty() || line.len() > MAX_CUSTOM_FILTER_LINE_BYTES {
+            continue;
+        }
+        if line
+            .chars()
+            .any(|character| character.is_control() && character != '\t')
+        {
+            continue;
+        }
+        let is_comment = line.starts_with('!');
+        let is_plain_host_rule = !line.contains(char::is_whitespace)
+            && line.contains('.')
+            && !line.contains('<')
+            && !line.contains('>');
+        let looks_like_rule = line.starts_with("||")
+            || line.starts_with("@@")
+            || line.starts_with('|')
+            || line.starts_with('/')
+            || line.contains("##")
+            || line.contains("#@#")
+            || is_plain_host_rule;
+        if !is_comment && !looks_like_rule {
+            continue;
+        }
+        let next_len = output.len().saturating_add(line.len()).saturating_add(1);
+        if next_len > MAX_CUSTOM_FILTER_BYTES {
+            break;
+        }
+        output.push_str(line);
+        output.push('\n');
+    }
+    output
+}
+
 fn adblock_domains_for_mode(mode: &str) -> Vec<&'static str> {
     let mut domains = BALANCED_BLOCK_DOMAINS.to_vec();
     if mode == "strict" {
@@ -661,107 +751,68 @@ fn adblock_domains_for_mode(mode: &str) -> Vec<&'static str> {
 fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
     let config = json!({
         "enabled": prefs.adblock_enabled,
-        "cosmeticEnabled": prefs.adblock_enabled,
-        "domains": adblock_domains_for_mode(&prefs.adblock_mode),
+        "blockPopups": prefs.block_popups,
         "allowlist": prefs.adblock_allowlist.lines().map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>(),
     });
     let config_json = serde_json::to_string(&config)
-        .unwrap_or_else(|_| "{\"enabled\":false,\"domains\":[],\"allowlist\":[]}".to_string());
+        .unwrap_or_else(|_| "{\"enabled\":false,\"blockPopups\":true,\"allowlist\":[]}".to_string());
 
     format!(
         r#"
 (() => {{
   const incoming = {config_json};
   const key = '__NOVA_SHIELD_STATE__';
-  const previous = window[key];
-  if (previous) {{ previous.config = incoming; try {{ previous.scan(document); if (previous.requestCosmetics) previous.requestCosmetics(); }} catch (_) {{}} return; }}
-  const state = {{
-    config: incoming,
-    hostMatches(host, domain) {{ return host === domain || host.endsWith('.' + domain); }},
-    pageIsAllowed() {{ const host = (location.hostname || '').toLowerCase(); return this.config.allowlist.some(domain => this.hostMatches(host, domain)); }},
-    shouldBlock(rawUrl) {{
-      if (!this.config.enabled || this.pageIsAllowed() || !rawUrl) return false;
-      try {{ const url = new URL(String(rawUrl), location.href); if (!['http:','https:'].includes(url.protocol)) return false;
-        const host = url.hostname.toLowerCase(), page = (location.hostname || '').toLowerCase();
-        if (!host || !page || host === page || host.endsWith('.' + page) || page.endsWith('.' + host)) return false;
-        return this.config.domains.some(domain => this.hostMatches(host, domain));
-      }} catch (_) {{ return false; }}
-    }},
-    inspect(element) {{ if (!(element instanceof Element) || !this.config.enabled) return; const tag=element.tagName; const attr=tag==='LINK'?'href':'src'; if (!['SCRIPT','IFRAME','IMG','SOURCE','VIDEO','AUDIO','LINK'].includes(tag)) return; const val=element.getAttribute(attr); if (val && this.shouldBlock(val)) element.remove(); }},
-    scan(root) {{ if (!this.config.enabled || !root) return; if (root instanceof Element) this.inspect(root); if (root.querySelectorAll) root.querySelectorAll('script[src],iframe[src],img[src],source[src],video[src],audio[src],link[href]').forEach(el=>this.inspect(el)); }},
-    requestCosmetics() {{
-      if (!this.config.enabled || !this.config.cosmeticEnabled || this.pageIsAllowed() || !['http:','https:'].includes(location.protocol)) {{
-        const style=document.getElementById('__nova_shield_cosmetic_rules__');
-        if(style) style.remove();
-        return;
-      }}
-      try {{ window.ipc.postMessage(JSON.stringify({{action:'nova-cosmetic-resources',url:location.href}})); }} catch (_) {{}}
+  const state = window[key] || {{}};
+  state.config = incoming;
+  state.hostMatches = (host, domain) => host === domain || host.endsWith('.' + domain);
+  state.pageIsAllowed = () => {{
+    const host = (location.hostname || '').toLowerCase();
+    return state.config.allowlist.some(domain => state.hostMatches(host, domain));
+  }};
+  if (!window[key]) Object.defineProperty(window, key, {{ value: state, configurable: false }});
+
+  // Keep the popup setting live without adding a DOM observer or wrapping every request.
+  if (typeof window.open === 'function') {{
+    if (!window.__NOVA_ORIGINAL_OPEN__) {{
+      Object.defineProperty(window, '__NOVA_ORIGINAL_OPEN__', {{
+        value: window.open.bind(window), configurable: false
+      }});
     }}
-  }};
-  window.__NOVA_SHIELD_APPLY_COSMETIC__ = function(selectors, replace=false) {{
-    if (!Array.isArray(selectors)) return;
-    const apply = () => {{
-      if (!document.documentElement) {{ setTimeout(apply, 25); return; }}
-      let style = document.getElementById('__nova_shield_cosmetic_rules__');
-      if (!style && selectors.length) {{ style = document.createElement('style'); style.id='__nova_shield_cosmetic_rules__'; (document.head || document.documentElement).appendChild(style); }}
-      if (!style) return;
-      const current = new Set(replace ? [] : (style.textContent || '').split('\n').filter(Boolean));
-      for (const selector of selectors) {{ if (typeof selector === 'string' && selector.length > 0 && selector.length < 2048) current.add(selector + ' {{ display:none !important; }}'); }}
-      if (current.size) style.textContent = Array.from(current).join('\n'); else style.remove();
-    }};
-    apply();
-  }};
-  Object.defineProperty(window,key,{{value:state,configurable:false}});
-  if (typeof window.fetch==='function') {{ const native=window.fetch.bind(window); window.fetch=function(input,init) {{ const url=typeof input==='string'||input instanceof URL?input:(input&&input.url); if(state.shouldBlock(url))return Promise.reject(new TypeError('Blocked by NOVA Shield')); return native(input,init); }}; }}
-  if (window.XMLHttpRequest) {{ const open=XMLHttpRequest.prototype.open,send=XMLHttpRequest.prototype.send; XMLHttpRequest.prototype.open=function(method,url,...rest){{this.__novaShieldUrl=url;return open.call(this,method,url,...rest);}}; XMLHttpRequest.prototype.send=function(...args){{if(state.shouldBlock(this.__novaShieldUrl)){{try{{this.abort();}}catch(_){{}}return;}}return send.apply(this,args);}}; }}
-  if (navigator.sendBeacon) {{ const beacon=navigator.sendBeacon.bind(navigator); try{{navigator.sendBeacon=(url,data)=>state.shouldBlock(url)?false:beacon(url,data);}}catch(_){{}} }}
-  if (window.WebSocket) {{ const Native=window.WebSocket; try{{window.WebSocket=new Proxy(Native,{{construct(target,args,newTarget){{if(state.shouldBlock(args[0]))throw new DOMException('Blocked by NOVA Shield','SecurityError');return Reflect.construct(target,args,newTarget);}}}});}}catch(_){{}} }}
-  if (window.EventSource) {{ const Native=window.EventSource; try{{window.EventSource=new Proxy(Native,{{construct(target,args,newTarget){{if(state.shouldBlock(args[0]))throw new DOMException('Blocked by NOVA Shield','SecurityError');return Reflect.construct(target,args,newTarget);}}}});}}catch(_){{}} }}
-  if (window.MutationObserver && document) {{
-    const observer=new MutationObserver(records=>{{for(const record of records){{if(record.type==='attributes')state.inspect(record.target);for(const node of record.addedNodes||[])state.scan(node);}}}});
-    observer.observe(document,{{subtree:true,childList:true,attributes:true,attributeFilter:['src','href']}});
-    state.scan(document);
+    window.open = incoming.blockPopups ? function() {{ return null; }} : window.__NOVA_ORIGINAL_OPEN__;
   }}
-  // Ask the native adblock-rust engine for URL-specific and generic cosmetic
-  // selectors. Generic class/id discovery is incremental and bounded to avoid
-  // flooding the native IPC bridge on pages with very large DOM trees.
-  const isTopFrame = (()=>{{try{{return window.top===window;}}catch(_){{return false;}}}})();
-  if (isTopFrame && incoming.enabled && incoming.cosmeticEnabled && !state.pageIsAllowed() && window.ipc) {{
-    const sentClasses=new Set(), sentIds=new Set(), pendingClasses=new Set(), pendingIds=new Set();
-    let flushTimer=0;
-    const addElement=(element)=>{{
-      if (!(element instanceof Element)) return;
-      for (const name of element.classList||[]) {{ if(name.length<100 && !sentClasses.has(name) && pendingClasses.size<5000) pendingClasses.add(name); }}
-      if(element.id && element.id.length<120 && !sentIds.has(element.id) && pendingIds.size<5000) pendingIds.add(element.id);
-    }};
-    const flush=()=>{{
-      flushTimer=0;
-      if(!state.config.enabled || !state.config.cosmeticEnabled || state.pageIsAllowed()) {{ pendingClasses.clear(); pendingIds.clear(); return; }}
-      const classes=Array.from(pendingClasses).slice(0,400), ids=Array.from(pendingIds).slice(0,400);
-      classes.forEach(value=>{{pendingClasses.delete(value);sentClasses.add(value);}});
-      ids.forEach(value=>{{pendingIds.delete(value);sentIds.add(value);}});
-      if(classes.length||ids.length){{try{{window.ipc.postMessage(JSON.stringify({{action:'nova-cosmetic-generic',url:location.href,classes,ids}}));}}catch(_){{}}}}
-      if(pendingClasses.size||pendingIds.size) schedule();
-    }};
-    const schedule=()=>{{if(!flushTimer)flushTimer=setTimeout(flush,180);}};
-    try{{window.ipc.postMessage(JSON.stringify({{action:'nova-cosmetic-resources',url:location.href}}));}}catch(_){{}}
-    const scanInitial=()=>{{
-      const nodes=document.querySelectorAll('body *');
-      for(let i=0;i<Math.min(nodes.length,3500);i++) addElement(nodes[i]);
-      schedule();
-    }};
-    if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',scanInitial,{{once:true}}); else scanInitial();
-    const cosmeticObserver=new MutationObserver(records=>{{
-      for(const record of records){{
-        if(record.type==='attributes') addElement(record.target);
-        for(const node of record.addedNodes||[]){{
-          if(node instanceof Element){{addElement(node);const descendants=node.querySelectorAll?node.querySelectorAll('*'):[];for(let i=0;i<Math.min(descendants.length,120);i++)addElement(descendants[i]);}}
-        }}
-      }}
-      schedule();
-    }});
-    cosmeticObserver.observe(document,{{subtree:true,childList:true,attributes:true,attributeFilter:['class','id']}});
+
+  // Network filtering is handled by WebKit's compiled native content blocker.
+  // Only run the small ad-skip helper on YouTube; normal sites get no timers,
+  // observers, XHR/fetch/beacon wrappers or page-wide DOM scans.
+  const youtube = /(^|\.)youtube\.com$/i.test((location.hostname || '').toLowerCase());
+  if (!incoming.enabled || state.pageIsAllowed() || !youtube) {{
+    if (window.__NOVA_YOUTUBE_SKIP_TIMER__) {{
+      clearInterval(window.__NOVA_YOUTUBE_SKIP_TIMER__);
+      window.__NOVA_YOUTUBE_SKIP_TIMER__ = null;
+    }}
+    return;
   }}
+  if (window.__NOVA_YOUTUBE_SKIP_TIMER__) return;
+  let wasAd = false;
+  let originalRate = 1;
+  const trySkipAd = () => {{
+    const player = document.querySelector('.html5-video-player');
+    if (!player) return;
+    const video = player.querySelector('video');
+    const skip = player.querySelector('.ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern');
+    if (skip && !skip.disabled && skip.getAttribute('aria-disabled') !== 'true') skip.click();
+    const adShowing = player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting');
+    if (video && adShowing && !wasAd) {{
+      originalRate = video.playbackRate || 1;
+      wasAd = true;
+      try {{ video.playbackRate = 8; }} catch (_) {{}}
+    }} else if (video && !adShowing && wasAd) {{
+      try {{ video.playbackRate = originalRate; }} catch (_) {{}}
+      wasAd = false;
+    }}
+    player.querySelectorAll('.ytp-ad-overlay-close-button').forEach(button => button.click());
+  }};
+  window.__NOVA_YOUTUBE_SKIP_TIMER__ = setInterval(trySkipAd, 800);
 }})();
 "#
     )
@@ -769,6 +820,16 @@ fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
 
 const FILTER_LISTS: &[(&str, &str)] = &[
     ("easylist", "https://easylist.to/easylist/easylist.txt"),
+    // AdGuard's uBlock-compatible Base and Tracking Protection subscriptions
+    // broaden maintained network-filter coverage.
+    (
+        "adguard-base",
+        "https://filters.adtidy.org/extension/ublock/filters/2.txt",
+    ),
+    (
+        "adguard-tracking",
+        "https://filters.adtidy.org/extension/ublock/filters/3.txt",
+    ),
     (
         "easyprivacy",
         "https://easylist.to/easylist/easyprivacy.txt",
@@ -792,6 +853,10 @@ const FILTER_LISTS: &[(&str, &str)] = &[
     (
         "ublock-unbreak",
         "https://ublockorigin.github.io/uAssets/filters/unbreak.min.txt",
+    ),
+    (
+        "hagezi-pro-mini",
+        "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt",
     ),
     (
         "ublock-badware",
@@ -855,16 +920,26 @@ fn filter_cache_directory() -> PathBuf {
     base.join("nova-browser").join("filter-lists")
 }
 
+const MAX_FILTER_LIST_BYTES: usize = 40 * 1024 * 1024;
+
 fn valid_filter_list(text: &str) -> bool {
     let header = text.trim_start_matches('\u{feff}').trim_start();
-    if header.len() <= 1_000 || header.len() >= 40 * 1024 * 1024 {
+    if header.len() < 16 || header.len() > MAX_FILTER_LIST_BYTES {
         return false;
     }
 
-    let has_metadata = header.starts_with("[Adblock Plus")
-        || header.contains("! Title:")
-        || header.contains("! Version:");
-    let has_filter_syntax = header.lines().take(250).any(|line| {
+    let normalized = header.to_ascii_lowercase();
+    if normalized.starts_with("<!doctype html")
+        || normalized.starts_with("<html")
+        || normalized.starts_with("{")
+    {
+        return false;
+    }
+
+    // A title/header alone is not proof that the server returned a filter list.
+    // Require at least one recognizable ABP/uBO rule, while allowing small
+    // custom lists and raw lists without metadata headers.
+    header.lines().take(5_000).any(|line| {
         let line = line.trim();
         !line.is_empty()
             && !line.starts_with('!')
@@ -873,12 +948,49 @@ fn valid_filter_list(text: &str) -> bool {
                 || line.starts_with('/')
                 || line.contains("##")
                 || line.contains("#@#"))
-    });
+    })
+}
 
-    // Some maintained community lists are published as raw ABP syntax without
-    // a standard title header. Accept them only when their first lines contain
-    // recognizable filter syntax, and still reject HTML/error documents.
-    has_metadata || has_filter_syntax
+fn download_filter_list(
+    client: &reqwest::blocking::Client,
+    name: &str,
+    url: &str,
+) -> Result<String, String> {
+    let response = client
+        .get(url)
+        .header(reqwest::header::ACCEPT_ENCODING, "identity")
+        .send()
+        .and_then(|response| response.error_for_status())
+        .map_err(|err| format!("{name} download failed: {err}"))?;
+
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_FILTER_LIST_BYTES as u64)
+    {
+        return Err(format!("{name} exceeded the 40 MiB download limit"));
+    }
+
+    // Enforce the size limit while streaming as Content-Length may be missing
+    // or inaccurate. This prevents a broken/malicious endpoint from allocating
+    // unbounded memory before validation.
+    let mut limited_response = response.take(MAX_FILTER_LIST_BYTES as u64 + 1);
+    let mut body = Vec::new();
+    limited_response
+        .read_to_end(&mut body)
+        .map_err(|err| format!("{name} download could not be read: {err}"))?;
+
+    if body.len() > MAX_FILTER_LIST_BYTES {
+        return Err(format!("{name} exceeded the 40 MiB download limit"));
+    }
+
+    let text = String::from_utf8(body)
+        .map_err(|err| format!("{name} response is not valid UTF-8: {err}"))?;
+    if !valid_filter_list(&text) {
+        return Err(format!(
+            "{name} returned content that did not look like a filter list"
+        ));
+    }
+    Ok(text)
 }
 
 fn filter_list_is_fresh(path: &Path) -> bool {
@@ -892,7 +1004,7 @@ fn filter_list_is_fresh(path: &Path) -> bool {
         .elapsed()
         .map(|age| age < FILTER_CACHE_MAX_AGE)
         .unwrap_or(false)
-        && metadata.len() > 1_000
+        && metadata.len() > 0
 }
 
 /// Download stale lists concurrently. Existing cache files are never removed on failure,
@@ -907,7 +1019,11 @@ fn refresh_filter_list_cache(cache_dir: &Path, prefs: &BrowserPrefs) {
     }
 
     let client = match reqwest::blocking::Client::builder()
-        .user_agent("NOVA Browser/0.4.11 (NOVA Shield filter updater)")
+        .user_agent(concat!(
+            "NOVA Browser/",
+            env!("CARGO_PKG_VERSION"),
+            " (NOVA Shield filter updater)"
+        ))
         .timeout(Duration::from_secs(12))
         .build()
     {
@@ -936,27 +1052,13 @@ fn refresh_filter_list_cache(cache_dir: &Path, prefs: &BrowserPrefs) {
         tasks.push((
             name.clone(),
             std::thread::spawn(move || {
-                let response = client
-                    .get(&url)
-                    .header(reqwest::header::ACCEPT_ENCODING, "identity")
-                    .send()
-                    .and_then(|response| response.error_for_status())
-                    .and_then(|response| response.text());
-                match response {
-                    Ok(text) if valid_filter_list(&text) => {
-                        let temporary = destination.with_extension("txt.tmp");
-                        match fs::write(&temporary, text.as_bytes())
-                            .and_then(|_| fs::rename(&temporary, &destination))
-                        {
-                            Ok(()) => Ok((name, text.len())),
-                            Err(err) => Err(format!("could not cache {name}: {err}")),
-                        }
-                    }
-                    Ok(_) => Err(format!(
-                        "{name} returned content that did not look like a filter list"
-                    )),
-                    Err(err) => Err(format!("{name} update failed: {err}")),
-                }
+                download_filter_list(&client, &name, &url).and_then(|text| {
+                    let temporary = destination.with_extension("txt.tmp");
+                    fs::write(&temporary, text.as_bytes())
+                        .and_then(|_| fs::rename(&temporary, &destination))
+                        .map(|_| (name.clone(), text.len()))
+                        .map_err(|err| format!("could not cache {name}: {err}"))
+                })
             }),
         ));
     }
@@ -977,6 +1079,8 @@ fn selected_filter_lists(prefs: &BrowserPrefs) -> Vec<&'static str> {
     // native converter rather than executed as page scripts.
     let mut selected = vec![
         "easylist",
+        "adguard-base",
+        "adguard-tracking",
         "easyprivacy",
         "easylist-germany",
         "brave-unbreak",
@@ -985,6 +1089,9 @@ fn selected_filter_lists(prefs: &BrowserPrefs) -> Vec<&'static str> {
         "ublock-unbreak",
         "peter-lowe",
     ];
+    if prefs.adblock_mode == "strict" {
+        selected.push("hagezi-pro-mini");
+    }
     if prefs.adblock_malware {
         selected.extend(["urlhaus", "ublock-badware", "ublock-resource-abuse"]);
     }
@@ -1078,7 +1185,9 @@ youtube.com##.ytp-ad-text-overlay
 youtube.com##.ytp-ad-player-overlay
 youtube.com##.ytp-ad-image-overlay
 youtube.com##.ytp-ad-preview-container
-youtube.com##.ytp-ad-skip-button-container
+youtube.com##.ytp-ad-action-interstitial
+youtube.com##.ytp-ad-message-container
+youtube.com##.ytp-ad-text
 youtube.com##.ytd-display-ad-renderer
 youtube.com##.ytd-ad-slot-renderer
 youtube.com##.ytd-in-feed-ad-layout-renderer
@@ -1087,6 +1196,12 @@ youtube.com##.ytd-promoted-sparkles-web-renderer
 youtube.com##.ytd-promoted-video-renderer
 "#;
     filter_set.add_filter_list(YOUTUBE_RULES.to_string(), ParseOptions::default());
+
+    // User-supplied ABP/uBlock-compatible rules are inserted ahead of remote
+    // subscriptions so they survive WebKit's bounded rule conversion budget.
+    if !prefs.custom_filter_rules.is_empty() {
+        filter_set.add_filter_list(prefs.custom_filter_rules.clone(), ParseOptions::default());
+    }
 
     filter_set.add_filter_list(
         TURTLECUTE_COSMETIC_RULES.to_string(),
@@ -1317,6 +1432,201 @@ fn valid_cosmetic_page_url(raw_url: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn downloads_directory() -> PathBuf {
+    if let Some(directory) = std::env::var_os("XDG_DOWNLOAD_DIR") {
+        let path = PathBuf::from(directory);
+        if path.is_absolute() {
+            return path;
+        }
+    }
+
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    if let Some(home) = home.as_ref() {
+        let config_home = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".config"));
+        let user_dirs = config_home.join("user-dirs.dirs");
+        if let Ok(contents) = fs::read_to_string(user_dirs) {
+            for line in contents.lines() {
+                let Some(value) = line.trim().strip_prefix("XDG_DOWNLOAD_DIR=") else {
+                    continue;
+                };
+                let value = value.trim().trim_matches('"').trim_matches('\'');
+                let expanded = value.replace("$HOME", &home.to_string_lossy());
+                let path = PathBuf::from(expanded);
+                if path.is_absolute() {
+                    return path;
+                }
+            }
+        }
+        return home.join("Downloads");
+    }
+
+    std::env::temp_dir().join("NOVA Downloads")
+}
+
+fn safe_download_filename(suggested_path: &Path, source_url: &str) -> String {
+    let suggested = suggested_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.trim().is_empty());
+    let from_url = Url::parse(source_url)
+        .ok()
+        .and_then(|url| {
+            url.path_segments()
+                .and_then(|mut segments| segments.next_back())
+                .map(str::to_string)
+        })
+        .filter(|name| !name.trim().is_empty());
+    let candidate = suggested.or(from_url.as_deref()).unwrap_or("download");
+    let sanitized: String = candidate
+        .chars()
+        .filter(|character| !character.is_control() && !matches!(character, '/' | '\\' | '\0'))
+        .take(180)
+        .collect();
+    let sanitized = sanitized.trim().trim_matches('.');
+    if sanitized.is_empty() || sanitized == "." || sanitized == ".." {
+        "download".to_string()
+    } else {
+        sanitized.to_string()
+    }
+}
+
+fn unique_download_path(directory: &Path, filename: &str) -> PathBuf {
+    let first = directory.join(filename);
+    if !first.exists() {
+        return first;
+    }
+
+    let path = Path::new(filename);
+    let stem = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("download");
+    let extension = path.extension().and_then(|value| value.to_str());
+    for index in 1..=9_999 {
+        let candidate_name = match extension {
+            Some(extension) => format!("{stem} ({index}).{extension}"),
+            None => format!("{stem} ({index})"),
+        };
+        let candidate = directory.join(candidate_name);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    directory.join(format!("download-{}.bin", std::process::id()))
+}
+
+fn ensure_download_directory_writable(directory: &Path) -> Result<(), String> {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let probe_path = directory.join(format!(
+        ".nova-download-write-check-{}-{nonce}",
+        std::process::id()
+    ));
+    let probe = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe_path)
+        .map_err(|error| {
+            format!(
+                "download directory {} is not writable: {error}",
+                directory.display()
+            )
+        })?;
+    drop(probe);
+
+    fs::remove_file(&probe_path).map_err(|error| {
+        format!(
+            "could not remove download write-check file in {}: {error}",
+            directory.display()
+        )
+    })
+}
+
+fn download_destination_in(
+    directory: &Path,
+    source_url: &str,
+    suggested_path: &Path,
+) -> Result<PathBuf, String> {
+    fs::create_dir_all(directory).map_err(|error| {
+        format!(
+            "could not create downloads directory {}: {error}",
+            directory.display()
+        )
+    })?;
+    ensure_download_directory_writable(directory)?;
+    let filename = safe_download_filename(suggested_path, source_url);
+    Ok(unique_download_path(directory, &filename))
+}
+
+fn download_destination_from_candidates(
+    directories: impl IntoIterator<Item = PathBuf>,
+    source_url: &str,
+    suggested_path: &Path,
+) -> Result<PathBuf, String> {
+    let mut failures = Vec::new();
+    for directory in directories {
+        match download_destination_in(&directory, source_url, suggested_path) {
+            Ok(destination) => return Ok(destination),
+            Err(error) => failures.push(error),
+        }
+    }
+
+    Err(format!(
+        "no writable download directory could be prepared: {}",
+        failures.join("; ")
+    ))
+}
+
+fn download_destination(source_url: &str, suggested_path: &Path) -> Result<PathBuf, String> {
+    let mut candidates = vec![downloads_directory()];
+
+    if let Some(parent) = suggested_path.parent().filter(|path| path.is_absolute()) {
+        candidates.push(parent.to_path_buf());
+    }
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        candidates.push(home.join("Downloads"));
+    }
+    candidates.push(std::env::temp_dir().join("NOVA Downloads"));
+
+    let mut unique_candidates = Vec::new();
+    for candidate in candidates {
+        if candidate.is_absolute() && !unique_candidates.contains(&candidate) {
+            unique_candidates.push(candidate);
+        }
+    }
+
+    download_destination_from_candidates(unique_candidates, source_url, suggested_path)
+}
+
+/// Page WebViews execute untrusted website code, so their IPC bridge must never
+/// expose browser-wide preferences or destructive actions to arbitrary origins.
+fn page_ipc_action_allowed(raw_page_url: &str, action: &str) -> bool {
+    let is_settings_page = raw_page_url == "nova://settings";
+    let parsed = Url::parse(raw_page_url);
+    let is_internal_search_page = raw_page_url == HOME_URL
+        || (!raw_page_url.trim().is_empty() && !raw_page_url.contains("://") && parsed.is_err());
+
+    let is_home_page = raw_page_url == HOME_URL;
+    let is_library_page = raw_page_url == "nova://library";
+    match action {
+        "search" | "search-suggestions" => is_internal_search_page,
+        "home-ready" | "home-action" | "activate-tab" => is_home_page,
+        "library-ready" | "library-action" => is_library_page,
+        "set-preference"
+        | "set-adblock-mode"
+        | "set-adblock-allowlist"
+        | "set-adblock-custom-filters"
+        | "set-language"
+        | "go-home"
+        | "clear-data" => is_settings_page,
+        _ => false,
+    }
+}
+
 fn apply_cosmetic_selectors(view: &Rc<WebView>, selectors: &[String], replace: bool) {
     let Ok(payload) = serde_json::to_string(selectors) else {
         return;
@@ -1342,39 +1652,10 @@ fn apply_page_cosmetics(view: &Rc<WebView>, shield: &SharedShield, raw_url: &str
         resources
             .hide_selectors
             .into_iter()
-            .take(5_000)
+            .take(1_500)
             .collect::<Vec<_>>()
     };
     apply_cosmetic_selectors(view, &selectors, true);
-}
-
-fn apply_generic_cosmetics(
-    view: &Rc<WebView>,
-    shield: &SharedShield,
-    raw_url: &str,
-    classes: &[String],
-    ids: &[String],
-) {
-    if !valid_cosmetic_page_url(raw_url) || (classes.is_empty() && ids.is_empty()) {
-        return;
-    }
-    let selectors = {
-        let runtime = shield.borrow();
-        let Some(engine) = runtime.cosmetic_engine.as_ref() else {
-            return;
-        };
-        let resources = engine.url_cosmetic_resources(raw_url);
-        if resources.generichide {
-            Vec::new()
-        } else {
-            engine
-                .hidden_class_id_selectors(classes, ids, &resources.exceptions)
-                .into_iter()
-                .take(2_000)
-                .collect::<Vec<_>>()
-        }
-    };
-    apply_cosmetic_selectors(view, &selectors, false);
 }
 
 fn apply_adblock_to_new_view(view: &Rc<WebView>, prefs: &BrowserPrefs, shield: &SharedShield) {
@@ -1434,11 +1715,305 @@ fn update_adblock_allowlist(prefs: &SharedPrefs, allowlist: &str) -> BrowserPref
     snapshot
 }
 
+fn update_adblock_custom_filters(prefs: &SharedPrefs, rules: &str) -> BrowserPrefs {
+    let snapshot = {
+        let mut current = prefs.borrow_mut();
+        current.custom_filter_rules = sanitize_custom_filter_rules(rules);
+        current.clone()
+    };
+    save_preferences(snapshot.clone());
+    snapshot
+}
+
 struct BrowserTab {
     id: u64,
     title: String,
     url: String,
+    pinned: bool,
+    group: String,
     view: Rc<WebView>,
+}
+
+fn persist_session(tabs: &SharedTabs, active: &SharedActive, library: &SharedLibrary) {
+    let (snapshots, active_index) = {
+        let current = tabs.borrow();
+        let snapshots = current
+            .iter()
+            .map(|tab| {
+                let is_web_page = is_http_url(&tab.url);
+                let url = if is_web_page {
+                    tab.url.clone()
+                } else {
+                    HOME_URL.to_string()
+                };
+                SessionTab {
+                    url,
+                    title: if is_web_page { tab.title.clone() } else { "New tab".to_string() },
+                    pinned: tab.pinned,
+                    group: tab.group.clone(),
+                }
+            })
+            .collect::<Vec<_>>();
+        let active_index = current.iter().position(|tab| tab.id == active.get()).unwrap_or(0);
+        (snapshots, active_index)
+    };
+    if let Ok(mut data) = library.lock() {
+        data.save_session(snapshots, active_index);
+    }
+}
+
+fn search_suggestions(query: &str, library: &SharedLibrary) -> Vec<String> {
+    let query = query.trim();
+    if query.is_empty() || query.len() > 120 {
+        return Vec::new();
+    }
+    library
+        .lock()
+        .map(|data| data.suggestions(query))
+        .unwrap_or_default()
+        .into_iter()
+        .take(8)
+        .collect()
+}
+
+fn remote_search_suggestions(query: String) -> Vec<String> {
+    let query = query.trim().to_string();
+    if query.is_empty() || query.len() > 120 {
+        return Vec::new();
+    }
+
+    // Only contact the local NOVA Search/SearXNG service, never a third party.
+    // This function is called from a worker thread so an unavailable local
+    // service cannot stall GTK/WebKit's main loop while a user is typing.
+    let base = std::env::var("NOVA_SEARCH_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:8080".to_string());
+    let endpoint = format!("{}/autocompleter", base.trim_end_matches('/'));
+    let remote = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_millis(900))
+        .user_agent("NOVA Browser/0.5.0")
+        .build()
+        .ok()
+        .and_then(|client| client.get(endpoint).query(&[("q", &query)]).send().ok())
+        .filter(|response| response.status().is_success())
+        .and_then(|response| response.json::<Value>().ok())
+        .and_then(|value| value.as_array().cloned())
+        .unwrap_or_default();
+
+    let mut suggestions = Vec::new();
+    for item in remote {
+        let value = item.as_str().or_else(|| item.get("value").and_then(Value::as_str));
+        if let Some(value) = value {
+            let value = value.trim();
+            if !value.is_empty()
+                && value.len() <= 160
+                && !suggestions.iter().any(|entry| entry == value)
+            {
+                suggestions.push(value.to_string());
+            }
+        }
+        if suggestions.len() >= 8 {
+            break;
+        }
+    }
+    suggestions
+}
+
+fn merge_search_suggestions(mut local: Vec<String>, remote: Vec<String>) -> Vec<String> {
+    for value in remote {
+        if !local.iter().any(|entry| entry == &value) {
+            local.push(value);
+        }
+        if local.len() >= 8 {
+            break;
+        }
+    }
+    local.truncate(8);
+    local
+}
+
+fn sync_bookmark_bar(chrome: &SharedChrome, library: &SharedLibrary) {
+    let bookmarks = library
+        .lock()
+        .map(|data| serde_json::to_value(&data.bookmarks).unwrap_or(Value::Null))
+        .unwrap_or(Value::Null);
+    let Ok(payload) = serde_json::to_string(&bookmarks) else { return };
+    let chrome_view = { chrome.borrow().clone() };
+    if let Some(view) = chrome_view {
+        let script = format!("window.novaLibrarySync && window.novaLibrarySync({payload});");
+        let _ = view.evaluate_script(&script);
+    }
+}
+
+fn home_payload_for_tab(
+    tabs: &SharedTabs,
+    library: &SharedLibrary,
+    current_id: u64,
+) -> Value {
+    let mut payload = library.lock()
+        .map(|data| data.home_payload())
+        .unwrap_or(Value::Null);
+    let mut open_tabs = {
+        let current = tabs.borrow();
+        current.iter()
+            .filter(|tab| tab.id != current_id && is_http_url(&tab.url))
+            .map(|tab| (tab.id, json!({"id": tab.id, "title": tab.title, "url": tab.url})))
+            .collect::<Vec<_>>()
+    };
+    open_tabs.sort_by(|left, right| right.0.cmp(&left.0));
+    let values = open_tabs.into_iter()
+        .take(8)
+        .map(|(_, value)| value)
+        .collect::<Vec<_>>();
+    if let Some(object) = payload.as_object_mut() {
+        object.insert("openTabs".to_string(), Value::Array(values));
+    }
+    payload
+}
+
+fn sync_home_pages(tabs: &SharedTabs, library: &SharedLibrary) {
+    let home_views = {
+        let current = tabs.borrow();
+        current.iter()
+            .filter(|tab| tab.url == HOME_URL)
+            .map(|tab| (tab.id, Rc::clone(&tab.view)))
+            .collect::<Vec<_>>()
+    };
+    for (id, view) in home_views {
+        let payload = home_payload_for_tab(tabs, library, id);
+        let Ok(payload) = serde_json::to_string(&payload) else { continue };
+        let script = format!("window.novaHomeData && window.novaHomeData({payload});");
+        let _ = view.evaluate_script(&script);
+    }
+}
+
+fn sync_library_pages(tabs: &SharedTabs, library: &SharedLibrary) {
+    let payload = library.lock().map(|data| data.ui_payload()).unwrap_or(Value::Null);
+    let Ok(payload) = serde_json::to_string(&payload) else { return };
+    let views = {
+        let current = tabs.borrow();
+        current.iter()
+            .filter(|tab| tab.url == "nova://library")
+            .map(|tab| Rc::clone(&tab.view))
+            .collect::<Vec<_>>()
+    };
+    let script = format!("window.novaLibraryRefresh && window.novaLibraryRefresh({payload});");
+    for view in views {
+        let _ = view.evaluate_script(&script);
+    }
+}
+
+fn sync_bookmark_state(
+    chrome: &SharedChrome,
+    tabs: &SharedTabs,
+    active: &SharedActive,
+    library: &SharedLibrary,
+) {
+    let current_url = {
+        let current = tabs.borrow();
+        current.iter().find(|tab| tab.id == active.get()).map(|tab| {
+            tab.view.url().ok()
+                .filter(|url| is_http_url(url))
+                .unwrap_or_else(|| tab.url.clone())
+        })
+    }.unwrap_or_default();
+    let saved = library.lock().map(|data| data.is_bookmarked(&current_url)).unwrap_or(false);
+    let payload = json!({"saved": saved});
+    if let Ok(payload) = serde_json::to_string(&payload) {
+        let chrome_view = { chrome.borrow().clone() };
+        if let Some(view) = chrome_view {
+            let script = format!("window.novaBookmarkState && window.novaBookmarkState({payload});");
+            let _ = view.evaluate_script(&script);
+        }
+    }
+}
+
+fn sync_shield_site_button(
+    chrome: &SharedChrome,
+    tabs: &SharedTabs,
+    active: &SharedActive,
+    prefs: &SharedPrefs,
+) {
+    let current_url = {
+        let current = tabs.borrow();
+        current.iter().find(|tab| tab.id == active.get()).map(|tab| tab.url.clone())
+    }.unwrap_or_default();
+    let host = Url::parse(&current_url).ok().and_then(|url| url.host_str().map(str::to_string)).unwrap_or_default();
+    let snapshot = prefs.borrow().clone();
+    let paused = !snapshot.adblock_enabled
+        || (!host.is_empty() && is_url_allowlisted(&current_url, &snapshot.adblock_allowlist));
+    let payload = json!({
+        "host": host,
+        "paused": paused,
+        "globallyEnabled": snapshot.adblock_enabled
+    });
+    if let Ok(payload) = serde_json::to_string(&payload) {
+        let chrome_view = { chrome.borrow().clone() };
+        if let Some(view) = chrome_view {
+            let script = format!("window.novaShieldSiteState && window.novaShieldSiteState({payload});");
+            let _ = view.evaluate_script(&script);
+        }
+    }
+}
+
+fn toggle_site_shield(
+    tabs: &SharedTabs,
+    active: &SharedActive,
+    prefs: &SharedPrefs,
+    shield: &SharedShield,
+    chrome: &SharedChrome,
+    status: &SharedStatus,
+) {
+    let current_url = {
+        let current = tabs.borrow();
+        current.iter().find(|tab| tab.id == active.get()).map(|tab| tab.url.clone())
+    }.unwrap_or_default();
+    let Some(host) = Url::parse(&current_url).ok().and_then(|url| url.host_str().map(str::to_string)) else {
+        return;
+    };
+    if !prefs.borrow().adblock_enabled {
+        set_status(
+            "NOVA Shield is disabled globally. Enable it in Settings first.",
+            chrome, tabs, active, status,
+        );
+        sync_shield_site_button(chrome, tabs, active, prefs);
+        return;
+    }
+    let mut domains = prefs.borrow().adblock_allowlist.lines()
+        .map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect::<Vec<_>>();
+    let paused = domains.iter().any(|domain| domain.eq_ignore_ascii_case(&host));
+    if paused {
+        domains.retain(|domain| !domain.eq_ignore_ascii_case(&host));
+    } else {
+        domains.push(host.clone());
+    }
+    let snapshot = update_adblock_allowlist(prefs, &domains.join("\n"));
+    if let Err(err) = rebuild_native_filter(&snapshot, shield) {
+        warn!("NOVA Shield could not rebuild after a site exception change: {err}");
+    }
+    refresh_adblock_filter(snapshot.clone(), tabs, shield);
+    let message = if paused {
+        format!("NOVA Shield resumed on {host}")
+    } else {
+        format!("NOVA Shield paused on {host}")
+    };
+    set_status(message, chrome, tabs, active, status);
+    sync_shield_site_button(chrome, tabs, active, prefs);
+}
+
+fn open_download_path(path: &str, reveal: bool) {
+    let selected = PathBuf::from(path);
+    let target = if reveal {
+        selected.parent().map(Path::to_path_buf).unwrap_or(selected)
+    } else {
+        selected
+    };
+    if !target.exists() {
+        warn!("NOVA download file does not exist: {}", target.display());
+        return;
+    }
+    if let Err(err) = Command::new("xdg-open").arg(target).spawn() {
+        warn!("Could not open download location: {err}");
+    }
 }
 
 fn rect(x: u32, y: u32, width: u32, height: u32) -> Rect {
@@ -1466,6 +2041,24 @@ enum AddressTarget {
     Search(String),
 }
 
+fn resolve_search_shortcut(input: &str) -> Option<Url> {
+    let (shortcut, query) = input.trim().split_once(char::is_whitespace)?;
+    let query = query.trim();
+    if query.is_empty() || query.len() > 512 {
+        return None;
+    }
+    let (base, parameter) = match shortcut.to_ascii_lowercase().as_str() {
+        "!yt" => ("https://www.youtube.com/results", "search_query"),
+        "!w" => ("https://en.wikipedia.org/w/index.php", "search"),
+        "!gh" => ("https://github.com/search", "q"),
+        "!r" => ("https://www.reddit.com/search/", "q"),
+        _ => return None,
+    };
+    let mut url = Url::parse(base).ok()?;
+    url.query_pairs_mut().append_pair(parameter, query);
+    Some(url)
+}
+
 fn resolve_address(input: &str) -> Result<AddressTarget, String> {
     let input = input.trim();
     if input.is_empty() {
@@ -1473,6 +2066,10 @@ fn resolve_address(input: &str) -> Result<AddressTarget, String> {
     }
     if input.len() > 4096 {
         return Err("Die Eingabe ist zu lang.".to_string());
+    }
+
+    if let Some(url) = resolve_search_shortcut(input) {
+        return Ok(AddressTarget::Web(url));
     }
 
     if input.starts_with("http://") || input.starts_with("https://") {
@@ -1533,8 +2130,8 @@ fn search_with_nova(query: &str) -> Result<Vec<Value>, String> {
         std::env::var("NOVA_SEARCH_URL").unwrap_or_else(|_| "http://127.0.0.1:8080".to_string());
     let endpoint = format!("{}/search", base.trim_end_matches('/'));
     let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(18))
-        .user_agent("NOVA Browser/0.4.11 (NOVA Search)")
+        .timeout(Duration::from_secs(8))
+        .user_agent("NOVA Browser/0.5.0 (NOVA Search)")
         .build()
         .map_err(|err| format!("HTTP-Client konnte nicht gestartet werden: {err}"))?;
 
@@ -1656,6 +2253,7 @@ fn navigate_tab(
     chrome: &SharedChrome,
     status: &SharedStatus,
     prefs: &SharedPrefs,
+    library: &SharedLibrary,
 ) {
     let language = { prefs.borrow().language.clone() };
     let target = match resolve_address_localized(input, &language) {
@@ -1689,6 +2287,7 @@ fn navigate_tab(
                 if let Some(tab) = tabs.borrow_mut().iter_mut().find(|tab| tab.id == id) {
                     tab.url = url.to_string();
                 }
+                persist_session(tabs, active, library);
                 set_status(
                     format!(
                         "{} {}",
@@ -1702,54 +2301,147 @@ fn navigate_tab(
                 );
             }
         }
-        AddressTarget::Search(query) => match search_with_nova(&query) {
-            Ok(results) => {
-                let html = search_page_html(&query, &results, &language);
-                if let Err(err) = view.load_html(&html) {
-                    set_status(
-                        format!(
-                            "{}: {err}",
-                            localized_text(&language, "status.search_results_failed")
-                        ),
-                        chrome,
-                        tabs,
-                        active,
-                        status,
-                    );
-                    return;
-                }
-                if let Some(tab) = tabs.borrow_mut().iter_mut().find(|tab| tab.id == id) {
-                    tab.title = format!("{} – NOVA Search", query);
-                    tab.url = query;
-                }
+        AddressTarget::Search(query) => {
+            if let Ok(mut data) = library.lock() {
+                data.record_search(&query);
+            }
+            if let Some(tab) = tabs.borrow_mut().iter_mut().find(|tab| tab.id == id) {
+                tab.title = format!("{} – Searching", query);
+                tab.url = query.clone();
+            }
+            sync_chrome(chrome, tabs, active, status);
+
+            // Search in a worker so a missing local SearXNG service never
+            // freezes the GTK/WebKit UI while the request is pending.
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let worker_query = query.clone();
+            let worker_spawned = std::thread::Builder::new()
+                .name("nova-search".to_string())
+                .spawn(move || {
+                    let result = search_with_nova(&worker_query);
+                    let _ = sender.send(result);
+                });
+
+            if let Err(err) = worker_spawned {
+                warn!("NOVA Search worker could not start: {err}");
                 set_status(
-                    format!(
-                        "NOVA Search · {} {}",
-                        results.len(),
-                        localized_text(&language, "search.results")
-                    ),
+                    "NOVA Search could not start",
                     chrome,
                     tabs,
                     active,
                     status,
                 );
+                return;
             }
-            Err(err) => {
-                let html = search_error_html(&query, &err, &language);
-                let _ = view.load_html(&html);
-                if let Some(tab) = tabs.borrow_mut().iter_mut().find(|tab| tab.id == id) {
-                    tab.title = localized_text(&language, "search.tab_title");
-                    tab.url = query;
+
+            set_status(
+                "Searching with NOVA Search…",
+                chrome,
+                tabs,
+                active,
+                status,
+            );
+
+            let view_for_search = Rc::clone(&view);
+            let tabs_for_search = Rc::clone(tabs);
+            let active_for_search = Rc::clone(active);
+            let chrome_for_search = Rc::clone(chrome);
+            let status_for_search = Rc::clone(status);
+            let library_for_search = Arc::clone(library);
+            let query_for_search = query.clone();
+            let language_for_search = language.clone();
+
+            glib::timeout_add_local(Duration::from_millis(40), move || {
+                match receiver.try_recv() {
+                    Ok(Ok(results)) => {
+                        let request_is_current = {
+                            let current = tabs_for_search.borrow();
+                            current.iter().find(|tab| tab.id == id)
+                                .map(|tab| tab.url == query_for_search)
+                                .unwrap_or(false)
+                        };
+                        if !request_is_current {
+                            return glib::ControlFlow::Break;
+                        }
+                        let html = search_page_html(&query_for_search, &results, &language_for_search);
+                        if let Err(err) = view_for_search.load_html(&html) {
+                            set_status(
+                                format!("{}: {err}", localized_text(&language_for_search, "status.search_results_failed")),
+                                &chrome_for_search, &tabs_for_search, &active_for_search, &status_for_search,
+                            );
+                            return glib::ControlFlow::Break;
+                        }
+                        if let Some(tab) = tabs_for_search.borrow_mut().iter_mut().find(|tab| tab.id == id) {
+                            tab.title = format!("{} – NOVA Search", query_for_search);
+                            tab.url = query_for_search.clone();
+                        }
+                        persist_session(&tabs_for_search, &active_for_search, &library_for_search);
+                        set_status(
+                            format!(
+                                "NOVA Search · {} {}",
+                                results.len(),
+                                localized_text(&language_for_search, "search.results")
+                            ),
+                            &chrome_for_search, &tabs_for_search, &active_for_search, &status_for_search,
+                        );
+                        glib::ControlFlow::Break
+                    }
+                    Ok(Err(err)) => {
+                        let request_is_current = {
+                            let current = tabs_for_search.borrow();
+                            current.iter().find(|tab| tab.id == id)
+                                .map(|tab| tab.url == query_for_search)
+                                .unwrap_or(false)
+                        };
+                        if !request_is_current {
+                            return glib::ControlFlow::Break;
+                        }
+                        warn!("NOVA Search failed; opening the web-search fallback: {err}");
+                        let mut fallback = match Url::parse("https://duckduckgo.com/") {
+                            Ok(url) => url,
+                            Err(parse_err) => {
+                                set_status(
+                                    format!("NOVA Search unavailable: {parse_err}"),
+                                    &chrome_for_search, &tabs_for_search, &active_for_search, &status_for_search,
+                                );
+                                return glib::ControlFlow::Break;
+                            }
+                        };
+                        fallback.query_pairs_mut().append_pair("q", &query_for_search);
+                        match view_for_search.load_url(fallback.as_str()) {
+                            Ok(()) => {
+                                if let Some(tab) = tabs_for_search.borrow_mut().iter_mut().find(|tab| tab.id == id) {
+                                    tab.title = format!("{} – Web Search", query_for_search);
+                                    tab.url = fallback.to_string();
+                                }
+                                persist_session(&tabs_for_search, &active_for_search, &library_for_search);
+                                set_status(
+                                    "NOVA Search offline · using web-search fallback",
+                                    &chrome_for_search, &tabs_for_search, &active_for_search, &status_for_search,
+                                );
+                            }
+                            Err(load_err) => {
+                                let html = search_error_html(&query_for_search, &err, &language_for_search);
+                                let _ = view_for_search.load_html(&html);
+                                set_status(
+                                    localized_text(&language_for_search, "status.search_unavailable"),
+                                    &chrome_for_search, &tabs_for_search, &active_for_search, &status_for_search,
+                                );
+                                warn!("Web-search fallback also failed: {load_err}");
+                            }
+                        }
+                        glib::ControlFlow::Break
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        set_status(
+                            "NOVA Search worker stopped unexpectedly",
+                            &chrome_for_search, &tabs_for_search, &active_for_search, &status_for_search,
+                        );
+                        glib::ControlFlow::Break
+                    }
                 }
-                set_status(
-                    localized_text(&language, "status.search_unavailable"),
-                    chrome,
-                    tabs,
-                    active,
-                    status,
-                );
-                warn!("NOVA Search fehlgeschlagen: {err}");
-            }
+            });
         },
     }
 }
@@ -1774,7 +2466,9 @@ fn sync_chrome(
                     "id": tab.id,
                     "title": tab.title,
                     "url": tab.url,
-                    "active": tab.id == active_id
+                    "active": tab.id == active_id,
+                    "pinned": tab.pinned,
+                    "group": tab.group
                 })
             })
             .collect();
@@ -1804,12 +2498,24 @@ fn sync_chrome(
 fn set_status(
     value: impl Into<String>,
     chrome: &SharedChrome,
-    tabs: &SharedTabs,
-    active: &SharedActive,
+    _tabs: &SharedTabs,
+    _active: &SharedActive,
     status: &SharedStatus,
 ) {
-    *status.borrow_mut() = value.into();
-    sync_chrome(chrome, tabs, active, status);
+    let value = value.into();
+    *status.borrow_mut() = value.clone();
+
+    // Status changes are frequent (loading, navigation, downloads). Updating
+    // them must not serialize and rebuild the complete tab strip each time.
+    let chrome_view = { chrome.borrow().clone() };
+    if let Some(view) = chrome_view {
+        if let Ok(encoded) = serde_json::to_string(&value) {
+            let script = format!("window.novaStatus && window.novaStatus({encoded});");
+            if let Err(err) = view.evaluate_script(&script) {
+                warn!("NOVA-Status konnte nicht aktualisiert werden: {err}");
+            }
+        }
+    }
 }
 
 fn set_video_fullscreen(
@@ -1937,7 +2643,9 @@ fn make_page_view(
     restore_fullscreen: &Rc<Cell<bool>>,
     size: &SharedSize,
     shield: &SharedShield,
+    library: &SharedLibrary,
 ) -> wry::Result<Rc<WebView>> {
+    let page_origin = Arc::new(Mutex::new(String::new()));
     let tabs_for_navigation = Rc::clone(tabs);
     let active_for_navigation = Rc::clone(active);
     let chrome_for_navigation = Rc::clone(chrome);
@@ -1952,6 +2660,11 @@ fn make_page_view(
     let chrome_for_load = Rc::clone(chrome);
     let status_for_load = Rc::clone(status);
     let prefs_for_load = Rc::clone(prefs);
+    let shield_for_load = Rc::clone(shield);
+    let library_for_load = Arc::clone(library);
+    let permission_origin_for_navigation = Arc::clone(&page_origin);
+    let page_origin_for_load = Arc::clone(&page_origin);
+    let library_for_navigation = Arc::clone(library);
 
     let page_prefs = { prefs.borrow().clone() };
     let page_language = page_prefs.language.clone();
@@ -1963,18 +2676,208 @@ fn make_page_view(
         .with_focused(false)
         .with_clipboard(true)
         .with_devtools(true)
+        .with_permission_handler({
+            let permission_origin = Arc::clone(&page_origin);
+            let permission_library = Arc::clone(library);
+            move |kind| {
+                let origin = permission_origin
+                    .lock()
+                    .map(|value| value.clone())
+                    .unwrap_or_default();
+                if origin.is_empty() {
+                    warn!("NOVA permission request {kind:?} arrived without a committed HTTP(S) origin; denied");
+                    return PermissionResponse::Deny;
+                }
+                let kind_key = format!("{kind:?}");
+                if let Some(saved) = permission_library
+                    .lock()
+                    .ok()
+                    .and_then(|data| data.permission(&origin, &kind_key))
+                {
+                    return if saved { PermissionResponse::Allow } else { PermissionResponse::Deny };
+                }
+
+                let label = match kind {
+                    PermissionKind::Microphone => "Mikrofon",
+                    PermissionKind::Camera => "Kamera",
+                    PermissionKind::Geolocation => "Standort",
+                    PermissionKind::Notifications => "Benachrichtigungen",
+                    PermissionKind::ClipboardRead => "Zwischenablage lesen",
+                    PermissionKind::DisplayCapture => "Bildschirmfreigabe",
+                    PermissionKind::Midi => "MIDI-Geräte",
+                    PermissionKind::Sensors => "Sensoren",
+                    PermissionKind::MediaKeySystemAccess => "geschützte Medien",
+                    PermissionKind::LocalFonts => "lokale Schriftarten",
+                    PermissionKind::WindowManagement => "Fensterverwaltung",
+                    PermissionKind::PointerLock => "Mauszeiger-Steuerung",
+                    PermissionKind::AutomaticDownloads => "automatische Downloads",
+                    PermissionKind::FileSystemAccess => "Dateisystemzugriff",
+                    PermissionKind::Autoplay => "automatische Medienwiedergabe",
+                    _ => "eine Browser-Berechtigung",
+                };
+                let message = format!("{origin} möchte auf {label} zugreifen.");
+                // Wry dispatches WebKitGTK permission requests from the GTK
+                // main loop. A native modal dialog keeps the decision local.
+                let parent = gtk::Window::list_toplevels()
+                    .into_iter()
+                    .filter_map(|widget| widget.downcast::<gtk::Window>().ok())
+                    .find(|window| window.is_active())
+                    .or_else(|| {
+                        gtk::Window::list_toplevels()
+                            .into_iter()
+                            .filter_map(|widget| widget.downcast::<gtk::Window>().ok())
+                            .find(|window| window.is_visible())
+                    });
+                let dialog = gtk::MessageDialog::new(
+                    parent.as_ref(),
+                    gtk::DialogFlags::MODAL,
+                    gtk::MessageType::Question,
+                    gtk::ButtonsType::None,
+                    &message,
+                );
+                dialog.set_title("NOVA · Website-Berechtigung");
+                dialog.set_modal(true);
+                dialog.set_default_response(gtk::ResponseType::Reject);
+                dialog.add_button("Einmal blockieren", gtk::ResponseType::Reject);
+                dialog.add_button("Immer blockieren", gtk::ResponseType::No);
+                dialog.add_button("Einmal erlauben", gtk::ResponseType::Accept);
+                dialog.add_button("Immer erlauben", gtk::ResponseType::Yes);
+                let response = dialog.run();
+                dialog.close();
+
+                match response {
+                    gtk::ResponseType::Accept => PermissionResponse::Allow,
+                    gtk::ResponseType::Yes => {
+                        if let Ok(mut data) = permission_library.lock() {
+                            data.set_permission(&origin, &kind_key, true);
+                        }
+                        PermissionResponse::Allow
+                    }
+                    gtk::ResponseType::No => {
+                        if let Ok(mut data) = permission_library.lock() {
+                            data.set_permission(&origin, &kind_key, false);
+                        }
+                        PermissionResponse::Deny
+                    }
+                    _ => PermissionResponse::Deny,
+                }
+            }
+        })
+        .with_new_window_req_handler({
+            let popup_prefs = Rc::clone(prefs);
+            move |_url, _features| {
+                if popup_prefs.borrow().block_popups {
+                    wry::NewWindowResponse::Deny
+                } else {
+                    wry::NewWindowResponse::Allow
+                }
+            }
+        })
+        ;
+    // Wry's WebKit decide-destination signal stops after a handler returns
+    // true. Register NOVA's managed download policy only on the first page
+    // WebView; that handler owns the shared context's destination decision.
+    let builder = if id == 1 {
+        builder
+        .with_download_started_handler({
+            let download_library = Arc::clone(library);
+            let download_tabs = Rc::clone(tabs);
+            let download_chrome = Rc::clone(chrome);
+            let download_active = Rc::clone(active);
+            let download_status = Rc::clone(status);
+            move |url, path| {
+                match download_destination(&url, path) {
+                    Ok(destination) if destination.is_absolute() => {
+                        info!("NOVA download started: {} -> {}", url, destination.display());
+                        *path = destination.clone();
+                        if let Ok(mut data) = download_library.lock() {
+                            data.record_download_started(&url, &destination.to_string_lossy());
+                        }
+                        sync_library_pages(&download_tabs, &download_library);
+                        true
+                    }
+                    Ok(destination) => {
+                        let message = format!("Download could not start: invalid destination {}", destination.display());
+                        warn!("{message}");
+                        set_status(message, &download_chrome, &download_tabs, &download_active, &download_status);
+                        false
+                    }
+                    Err(error) => {
+                        let message = format!("Download could not start: {error}");
+                        warn!("{message}");
+                        set_status(message, &download_chrome, &download_tabs, &download_active, &download_status);
+                        false
+                    }
+                }
+            }
+        })
+        .with_download_completed_handler({
+            let download_library = Arc::clone(library);
+            let download_tabs = Rc::clone(tabs);
+            let download_chrome = Rc::clone(chrome);
+            let download_active = Rc::clone(active);
+            let download_status = Rc::clone(status);
+            move |url, path, success| {
+                let path_text = path.as_ref().map(|value| value.to_string_lossy().to_string());
+                if let Ok(mut data) = download_library.lock() {
+                    data.record_download_finished(&url, path_text.as_deref(), success);
+                }
+                sync_library_pages(&download_tabs, &download_library);
+                if success {
+                    if let Some(path) = path {
+                        info!("NOVA download completed: {} -> {}", url, path.display());
+                    } else {
+                        info!("NOVA download completed: {url}");
+                    }
+                } else {
+                    warn!("NOVA download failed: {url}");
+                    set_status(
+                        "Download failed. Check the connection and Downloads folder.",
+                        &download_chrome,
+                        &download_tabs,
+                        &download_active,
+                        &download_status,
+                    );
+                }
+            }
+        })
+    } else {
+        builder
+    };
+    let builder = builder
         .with_navigation_handler(move |url| {
-            let allowed = Url::parse(&url)
-                .map(|parsed| matches!(parsed.scheme(), "http" | "https" | "about" | "data"))
+            let parsed = Url::parse(&url);
+            let allowed = parsed
+                .as_ref()
+                .map(|parsed| matches!(parsed.scheme(), "http" | "https" | "about"))
                 .unwrap_or(false);
 
             if allowed {
-                if let Some(tab) = tabs_for_navigation
-                    .borrow_mut()
-                    .iter_mut()
-                    .find(|tab| tab.id == id)
+                if let Ok(mut origin) = permission_origin_for_navigation.lock() {
+                    *origin = parsed
+                        .as_ref()
+                        .ok()
+                        .filter(|value| matches!(value.scheme(), "http" | "https"))
+                        .map(|value| value.origin().ascii_serialization())
+                        .unwrap_or_default();
+                }
+                // load_html() uses about:blank internally. Do not let that
+                // implementation URL overwrite NOVA's virtual nova://start
+                // marker: the page IPC handler uses it to authorize the
+                // built-in start-page search while rejecting website IPC.
+                if parsed
+                    .as_ref()
+                    .map(|parsed| matches!(parsed.scheme(), "http" | "https"))
+                    .unwrap_or(false)
                 {
-                    tab.url = url.clone();
+                    if let Some(tab) = tabs_for_navigation
+                        .borrow_mut()
+                        .iter_mut()
+                        .find(|tab| tab.id == id)
+                    {
+                        tab.url = url.clone();
+                    }
+                    persist_session(&tabs_for_navigation, &active_for_navigation, &library_for_navigation);
                 }
                 if active_for_navigation.get() == id {
                     let language = { prefs_for_navigation.borrow().language.clone() };
@@ -1984,6 +2887,18 @@ fn make_page_view(
                         &tabs_for_navigation,
                         &active_for_navigation,
                         &status_for_navigation,
+                    );
+                    sync_shield_site_button(
+                        &chrome_for_navigation,
+                        &tabs_for_navigation,
+                        &active_for_navigation,
+                        &prefs_for_navigation,
+                    );
+                    sync_bookmark_state(
+                        &chrome_for_navigation,
+                        &tabs_for_navigation,
+                        &active_for_navigation,
+                        &library_for_navigation,
                     );
                 }
             }
@@ -2008,7 +2923,34 @@ fn make_page_view(
                 }
             }
         })
-        .with_on_page_load_handler(move |_event, url| {
+        .with_on_page_load_handler(move |event, url| {
+            if matches!(event, wry::PageLoadEvent::Started) {
+                if let Ok(parsed) = Url::parse(&url) {
+                    if matches!(parsed.scheme(), "http" | "https") {
+                        if let Ok(mut origin) = page_origin_for_load.lock() {
+                            *origin = parsed.origin().ascii_serialization();
+                        }
+                    }
+                }
+            }
+            if matches!(event, wry::PageLoadEvent::Finished) {
+                if let Some((view, page_url)) = page_view_and_url_for_id(&tabs_for_load, id) {
+                    apply_page_cosmetics(&view, &shield_for_load, &page_url);
+                }
+                let visit = {
+                    let current = tabs_for_load.borrow();
+                    current.iter().find(|tab| tab.id == id)
+                        .map(|tab| (tab.url.clone(), tab.title.clone()))
+                };
+                if let Some((visited_url, title)) = visit {
+                    if is_http_url(&visited_url) {
+                        if let Ok(mut data) = library_for_load.lock() {
+                            data.record_history(&visited_url, &title);
+                        }
+                        sync_home_pages(&tabs_for_load, &library_for_load);
+                    }
+                }
+            }
             if active_for_load.get() == id {
                 let language = { prefs_for_load.borrow().language.clone() };
                 *status_for_load.borrow_mut() = format!("{} · {url}", localized_text(&language, "status.page_ready"));
@@ -2027,6 +2969,9 @@ fn make_page_view(
             let status_for_page_ipc = Rc::clone(status);
             let prefs_for_page_ipc = Rc::clone(prefs);
             let shield_for_page_ipc = Rc::clone(shield);
+            let library_for_page_ipc = Arc::clone(library);
+            let size_for_page_ipc = Rc::clone(size);
+            let video_fullscreen_for_page_ipc = Rc::clone(video_fullscreen);
             move |request| {
                 let message: Value = match serde_json::from_str(request.body()) {
                     Ok(value) => value,
@@ -2035,35 +2980,222 @@ fn make_page_view(
                         return;
                     }
                 };
-                match message.get("action").and_then(Value::as_str).unwrap_or("") {
-                    "nova-cosmetic-resources" => {
-                        if let Some((view, url)) = page_view_and_url_for_id(&tabs_for_page_ipc, id) {
-                            let allowed = {
-                                let current = prefs_for_page_ipc.borrow();
-                                !current.adblock_enabled || is_url_allowlisted(&url, &current.adblock_allowlist)
-                            };
-                            if !allowed {
-                                apply_page_cosmetics(&view, &shield_for_page_ipc, &url);
-                            }
+                let action = message.get("action").and_then(Value::as_str).unwrap_or("");
+                let page_url = {
+                    tabs_for_page_ipc
+                        .borrow()
+                        .iter()
+                        .find(|tab| tab.id == id)
+                        .map(|tab| tab.url.clone())
+                        .unwrap_or_default()
+                };
+                if !page_ipc_action_allowed(&page_url, action) {
+                    warn!("Ignored page IPC action from an unauthorized page context: {action}");
+                    return;
+                }
+
+                match action {
+                    "home-ready" => {
+                        let payload = home_payload_for_tab(
+                            &tabs_for_page_ipc, &library_for_page_ipc, id,
+                        );
+                        if let (Some((view, _)), Ok(encoded)) = (
+                            page_view_and_url_for_id(&tabs_for_page_ipc, id),
+                            serde_json::to_string(&payload),
+                        ) {
+                            let script = format!("window.novaHomeData && window.novaHomeData({encoded});");
+                            let _ = view.evaluate_script(&script);
                         }
                     }
-                    "nova-cosmetic-generic" => {
-                        let read_values = |key: &str| -> Vec<String> {
-                            message.get(key).and_then(Value::as_array).map(|values| {
-                                values.iter().take(400).filter_map(Value::as_str)
-                                    .filter(|value| !value.is_empty() && value.len() <= 120)
-                                    .map(str::to_string).collect()
-                            }).unwrap_or_default()
-                        };
-                        let classes = read_values("classes");
-                        let ids = read_values("ids");
-                        if let Some((view, url)) = page_view_and_url_for_id(&tabs_for_page_ipc, id) {
-                            let allowed = {
-                                let current = prefs_for_page_ipc.borrow();
-                                !current.adblock_enabled || is_url_allowlisted(&url, &current.adblock_allowlist)
+                    "home-action" => {
+                        let raw = message.get("value").and_then(Value::as_str).unwrap_or("{}");
+                        let payload = serde_json::from_str::<Value>(raw).unwrap_or(Value::Null);
+                        let action = payload.get("action").and_then(Value::as_str).unwrap_or("");
+                        match action {
+                            "add-shortcut" => {
+                                let title = payload.get("title").and_then(Value::as_str).unwrap_or("");
+                                let url = payload.get("url").and_then(Value::as_str).unwrap_or("");
+                                if let Ok(mut data) = library_for_page_ipc.lock() {
+                                    if !data.add_home_shortcut(title, url) {
+                                        warn!("NOVA home shortcut was not saved; check URL and the 16-shortcut limit");
+                                    }
+                                }
+                            }
+                            "remove-shortcut" => {
+                                let url = payload.get("url").and_then(Value::as_str).unwrap_or("");
+                                if let Ok(mut data) = library_for_page_ipc.lock() {
+                                    data.remove_home_shortcut(url);
+                                }
+                            }
+                            _ => {}
+                        }
+                        sync_home_pages(&tabs_for_page_ipc, &library_for_page_ipc);
+                        let payload = home_payload_for_tab(
+                            &tabs_for_page_ipc, &library_for_page_ipc, id,
+                        );
+                        if let (Some((view, _)), Ok(encoded)) = (
+                            page_view_and_url_for_id(&tabs_for_page_ipc, id),
+                            serde_json::to_string(&payload),
+                        ) {
+                            let script = format!("window.novaHomeData && window.novaHomeData({encoded});");
+                            let _ = view.evaluate_script(&script);
+                        }
+                    }
+                    "activate-tab" => {
+                        let requested_id = message.get("value").and_then(Value::as_str)
+                            .and_then(|value| value.parse::<u64>().ok());
+                        if let Some(requested_id) = requested_id {
+                            select_tab(
+                                requested_id,
+                                &tabs_for_page_ipc,
+                                &active_for_page_ipc,
+                                &chrome_for_page_ipc,
+                                &status_for_page_ipc,
+                                &prefs_for_page_ipc,
+                                &size_for_page_ipc,
+                                &video_fullscreen_for_page_ipc,
+                            );
+                        }
+                    }
+                    "library-ready" => {
+                        let payload = library_for_page_ipc.lock()
+                            .map(|data| data.ui_payload()).unwrap_or(Value::Null);
+                        let section = message.get("value").and_then(Value::as_str).unwrap_or("bookmarks");
+                        if let (Some((view, _)), Ok(encoded), Ok(section)) = (
+                            page_view_and_url_for_id(&tabs_for_page_ipc, id),
+                            serde_json::to_string(&payload),
+                            serde_json::to_string(section),
+                        ) {
+                            let script = format!("window.novaLibraryRender && window.novaLibraryRender({encoded}, {section});");
+                            let _ = view.evaluate_script(&script);
+                        }
+                    }
+                    "library-action" => {
+                        let raw = message.get("value").and_then(Value::as_str).unwrap_or("{}");
+                        let payload = serde_json::from_str::<Value>(raw).unwrap_or(Value::Null);
+                        let action = payload.get("action").and_then(Value::as_str).unwrap_or("");
+                        let section = payload.get("section").and_then(Value::as_str).unwrap_or("bookmarks");
+                        let url = payload.get("url").and_then(Value::as_str).unwrap_or("");
+                        match action {
+                            "remove-bookmark" => if let Ok(mut data) = library_for_page_ipc.lock() { data.remove_bookmark(url); },
+                            "add-folder" => {
+                                let name = payload.get("name").and_then(Value::as_str).unwrap_or("");
+                                if let Ok(mut data) = library_for_page_ipc.lock() { data.add_folder(name); }
+                            }
+                            "move-bookmark" => {
+                                let folder = payload.get("folder").and_then(Value::as_str).unwrap_or("");
+                                if let Ok(mut data) = library_for_page_ipc.lock() { data.move_bookmark(url, folder); }
+                            }
+                            "clear-history" => if let Ok(mut data) = library_for_page_ipc.lock() { data.clear_history(); },
+                            "clear-downloads" => if let Ok(mut data) = library_for_page_ipc.lock() { data.clear_downloads(); },
+                            "forget-permission" => {
+                                let origin = payload.get("origin").and_then(Value::as_str).unwrap_or("");
+                                let kind = payload.get("kind").and_then(Value::as_str).unwrap_or("");
+                                if let Ok(mut data) = library_for_page_ipc.lock() { data.forget_permission(origin, kind); }
+                            }
+                            "open-url" => {
+                                navigate_tab(id, url, &tabs_for_page_ipc, &active_for_page_ipc,
+                                    &chrome_for_page_ipc, &status_for_page_ipc, &prefs_for_page_ipc,
+                                    &library_for_page_ipc);
+                                return;
+                            }
+                            "open-download" | "show-download" => {
+                                let path = payload.get("path").and_then(Value::as_str).unwrap_or("");
+                                open_download_path(path, action == "show-download");
+                            }
+                            "retry-download" => {
+                                let url = payload.get("url").and_then(Value::as_str).unwrap_or("");
+                                if is_http_url(url) {
+                                    if let (Some(chrome_view), Ok(encoded)) = (
+                                        chrome_for_page_ipc.borrow().clone(),
+                                        serde_json::to_string(url),
+                                    ) {
+                                        let script = format!("window.novaHostAction && window.novaHostAction('retry-download', {encoded});");
+                                        let _ = chrome_view.evaluate_script(&script);
+                                    }
+                                }
+                                return;
+                            }
+                            "reopen-closed" => {
+                                let requested_url = payload.get("url").and_then(Value::as_str).unwrap_or("");
+                                if let (Some(chrome_view), Ok(encoded)) = (
+                                    chrome_for_page_ipc.borrow().clone(),
+                                    serde_json::to_string(requested_url),
+                                ) {
+                                    let script = format!("window.novaHostAction && window.novaHostAction('reopen-closed', {encoded});");
+                                    let _ = chrome_view.evaluate_script(&script);
+                                }
+                                return;
+                            }
+                            _ => {}
+                        }
+                        sync_bookmark_bar(&chrome_for_page_ipc, &library_for_page_ipc);
+                        let refreshed = library_for_page_ipc.lock()
+                            .map(|data| data.ui_payload()).unwrap_or(Value::Null);
+                        if let (Some((view, _)), Ok(encoded), Ok(section)) = (
+                            page_view_and_url_for_id(&tabs_for_page_ipc, id),
+                            serde_json::to_string(&refreshed),
+                            serde_json::to_string(section),
+                        ) {
+                            let script = format!("window.novaLibraryRender && window.novaLibraryRender({encoded}, {section});");
+                            let _ = view.evaluate_script(&script);
+                        }
+                    }
+                    "search-suggestions" => {
+                        let query = message.get("value").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                        let suggestions = search_suggestions(&query, &library_for_page_ipc);
+                        if let Some((view, page_url)) = page_view_and_url_for_id(&tabs_for_page_ipc, id) {
+                            let function = if page_url == HOME_URL {
+                                "novaHomeSuggestions"
+                            } else {
+                                "novaSearchSuggestions"
                             };
-                            if !allowed {
-                                apply_generic_cosmetics(&view, &shield_for_page_ipc, &url, &classes, &ids);
+                            if let Ok(encoded) = serde_json::to_string(&suggestions) {
+                                let query_json = serde_json::to_string(&query).unwrap_or_else(|_| "null".to_string());
+                                let script = format!("window.{function} && window.{function}({encoded}, {query_json});");
+                                let _ = view.evaluate_script(&script);
+                            }
+
+                            // SearXNG autocomplete is optional and intentionally asynchronous.
+                            let (sender, receiver) = std::sync::mpsc::channel();
+                            let worker_query = query.clone();
+                            if std::thread::Builder::new()
+                                .name("nova-search-suggestions".to_string())
+                                .spawn(move || {
+                                    let remote = remote_search_suggestions(worker_query);
+                                    let _ = sender.send(remote);
+                                })
+                                .is_ok()
+                            {
+                                let view_for_remote = Rc::clone(&view);
+                                let tabs_for_remote = Rc::clone(&tabs_for_page_ipc);
+                                let original_page_url = page_url.clone();
+                                let query_for_remote = query.clone();
+                                glib::timeout_add_local(Duration::from_millis(40), move || {
+                                    match receiver.try_recv() {
+                                        Ok(remote) => {
+                                            let still_same_page = {
+                                                let current = tabs_for_remote.borrow();
+                                                current.iter().find(|tab| tab.id == id)
+                                                    .map(|tab| tab.url == original_page_url)
+                                                    .unwrap_or(false)
+                                            };
+                                            if still_same_page {
+                                                let merged = merge_search_suggestions(suggestions.clone(), remote);
+                                                if let (Ok(encoded), Ok(query_json)) = (
+                                                    serde_json::to_string(&merged),
+                                                    serde_json::to_string(&query_for_remote),
+                                                ) {
+                                                    let script = format!("window.{function} && window.{function}({encoded}, {query_json});");
+                                                    let _ = view_for_remote.evaluate_script(&script);
+                                                }
+                                            }
+                                            glib::ControlFlow::Break
+                                        }
+                                        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                                        Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+                                    }
+                                });
                             }
                         }
                     }
@@ -2077,6 +3209,7 @@ fn make_page_view(
                             &chrome_for_page_ipc,
                             &status_for_page_ipc,
                             &prefs_for_page_ipc,
+                            &library_for_page_ipc,
                         );
                     }
                     "set-preference" => {
@@ -2115,6 +3248,15 @@ fn make_page_view(
                         }
                         refresh_adblock_filter(snapshot.clone(), &tabs_for_page_ipc, &shield_for_page_ipc);
                         set_status(localized_text(&snapshot.language, "status.shield_allowlist_saved"), &chrome_for_page_ipc, &tabs_for_page_ipc, &active_for_page_ipc, &status_for_page_ipc);
+                    }
+                    "set-adblock-custom-filters" => {
+                        let rules = message.get("value").and_then(Value::as_str).unwrap_or("");
+                        let snapshot = update_adblock_custom_filters(&prefs_for_page_ipc, rules);
+                        if let Err(err) = rebuild_native_filter(&snapshot, &shield_for_page_ipc) {
+                            warn!("NOVA Shield custom filters could not be rebuilt: {err}");
+                        }
+                        refresh_adblock_filter(snapshot.clone(), &tabs_for_page_ipc, &shield_for_page_ipc);
+                        set_status(localized_text(&snapshot.language, "status.shield_custom_filters_saved"), &chrome_for_page_ipc, &tabs_for_page_ipc, &active_for_page_ipc, &status_for_page_ipc);
                     }
                     "set-language" => {
                         let requested = message.get("value").and_then(Value::as_str).unwrap_or("en");
@@ -2167,6 +3309,18 @@ fn make_page_view(
                     }
                     _ => {}
                 }
+                sync_shield_site_button(
+                    &chrome_for_page_ipc,
+                    &tabs_for_page_ipc,
+                    &active_for_page_ipc,
+                    &prefs_for_page_ipc,
+                );
+                sync_bookmark_state(
+                    &chrome_for_page_ipc,
+                    &tabs_for_page_ipc,
+                    &active_for_page_ipc,
+                    &library_for_page_ipc,
+                );
             }
         });
 
@@ -2269,6 +3423,126 @@ fn make_page_view(
     Ok(view)
 }
 
+fn create_tab(
+    id: u64,
+    title: String,
+    url: String,
+    pinned: bool,
+    group: String,
+    web_context: &SharedWebContext,
+    fixed: &gtk::Fixed,
+    size: &SharedSize,
+    tabs: &SharedTabs,
+    active: &SharedActive,
+    chrome: &SharedChrome,
+    status: &SharedStatus,
+    prefs: &SharedPrefs,
+    window: &Rc<tao::window::Window>,
+    fullscreen: &Rc<Cell<bool>>,
+    video_fullscreen: &Rc<Cell<bool>>,
+    restore_fullscreen: &Rc<Cell<bool>>,
+    shield: &SharedShield,
+    library: &SharedLibrary,
+) -> wry::Result<()> {
+    let current_size = size.get();
+    let view = {
+        let mut context = web_context.borrow_mut();
+        make_page_view(
+            id, &mut *context, fixed, current_size, tabs, active, chrome, status,
+            prefs, window, fullscreen, video_fullscreen, restore_fullscreen,
+            size, shield, library,
+        )?
+    };
+    let snapshot = prefs.borrow().clone();
+    apply_adblock_to_new_view(&view, &snapshot, shield);
+
+    let existing_views = {
+        let current = tabs.borrow();
+        current.iter().map(|tab| Rc::clone(&tab.view)).collect::<Vec<_>>()
+    };
+    for existing in existing_views {
+        let _ = existing.set_visible(false);
+    }
+
+    tabs.borrow_mut().push(BrowserTab {
+        id,
+        title,
+        url: url.clone(),
+        pinned,
+        group,
+        view: Rc::clone(&view),
+    });
+    active.set(id);
+    if is_http_url(&url) {
+        view.load_url(&url)?;
+    }
+    update_visibility(tabs, id);
+    resize_webviews(current_size, chrome, tabs, active, video_fullscreen);
+    persist_session(tabs, active, library);
+    Ok(())
+}
+
+fn create_library_tab(
+    id: u64,
+    section: &str,
+    web_context: &SharedWebContext,
+    fixed: &gtk::Fixed,
+    size: &SharedSize,
+    tabs: &SharedTabs,
+    active: &SharedActive,
+    chrome: &SharedChrome,
+    status: &SharedStatus,
+    prefs: &SharedPrefs,
+    window: &Rc<tao::window::Window>,
+    fullscreen: &Rc<Cell<bool>>,
+    video_fullscreen: &Rc<Cell<bool>>,
+    restore_fullscreen: &Rc<Cell<bool>>,
+    shield: &SharedShield,
+    library: &SharedLibrary,
+) -> wry::Result<()> {
+    let language = prefs.borrow().language.clone();
+    create_tab(
+        id,
+        format!("{} · NOVA", "Library"),
+        HOME_URL.to_string(),
+        false,
+        String::new(),
+        web_context,
+        fixed,
+        size,
+        tabs,
+        active,
+        chrome,
+        status,
+        prefs,
+        window,
+        fullscreen,
+        video_fullscreen,
+        restore_fullscreen,
+        shield,
+        library,
+    )?;
+    let view = {
+        let current = tabs.borrow();
+        current.iter().find(|tab| tab.id == id).map(|tab| Rc::clone(&tab.view))
+    };
+    if let Some(view) = view {
+        view.load_html(&localized_library_html(&language, section))?;
+    }
+    if let Some(tab) = tabs.borrow_mut().iter_mut().find(|tab| tab.id == id) {
+        tab.url = "nova://library".to_string();
+        tab.title = format!("Library · {}", match section {
+            "history" => "History",
+            "downloads" => "Downloads",
+            "closed" => "Recently closed",
+            "permissions" => "Site permissions",
+            _ => "Bookmarks",
+        });
+    }
+    persist_session(tabs, active, library);
+    Ok(())
+}
+
 fn update_visibility(tabs: &SharedTabs, active_id: u64) {
     // WebKit-Aufrufe erst ausführen, nachdem der RefCell-Borrow beendet ist.
     let views = {
@@ -2291,6 +3565,8 @@ fn select_tab(
     chrome: &SharedChrome,
     status: &SharedStatus,
     prefs: &SharedPrefs,
+    size: &SharedSize,
+    video_fullscreen: &Rc<Cell<bool>>,
 ) {
     let tab_exists = {
         let current_tabs = tabs.borrow();
@@ -2299,6 +3575,7 @@ fn select_tab(
     if tab_exists {
         active.set(id);
         update_visibility(tabs, id);
+        resize_webviews(size.get(), chrome, tabs, active, video_fullscreen);
         let language = { prefs.borrow().language.clone() };
         *status.borrow_mut() = localized_text(&language, "status.tab_switched");
         sync_chrome(chrome, tabs, active, status);
@@ -2326,8 +3603,11 @@ fn resize_webviews(
             .map(|tab| (tab.id, Rc::clone(&tab.view)))
             .collect::<Vec<_>>()
     };
-    for (id, view) in page_views {
-        let bounds = if video_fullscreen.get() && id == active_id {
+    // Inactive WebViews already have page_bounds. Resizing every retained
+    // tab on each window resize needlessly crosses the GTK/WebKit boundary;
+    // only the visible page can affect the current frame.
+    if let Some((_, view)) = page_views.into_iter().find(|(id, _)| *id == active_id) {
+        let bounds = if video_fullscreen.get() {
             rect(0, 0, size.0, size.1)
         } else {
             page_bounds(size)
@@ -2338,13 +3618,38 @@ fn resize_webviews(
 
 fn main() -> wry::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    info!("NOVA 0.4.11 startet – cosmetic and ad-script filtering improvements");
+    info!("NOVA 0.5.0 startet – local library, permissions, sessions and privacy improvements");
 
     let preferences: SharedPrefs = Rc::new(RefCell::new(load_preferences()));
     let startup_prefs = preferences.borrow().clone();
+    let library: SharedLibrary = Arc::new(Mutex::new(BrowserLibrary::load()));
+    let (saved_session, saved_active_index) = library
+        .lock()
+        .map(|data| (data.session_tabs.clone(), data.active_session_index))
+        .unwrap_or_default();
+    let restored_session = if saved_session.is_empty() {
+        vec![SessionTab::default()]
+    } else {
+        saved_session
+    };
 
     let filter_cache_dir = filter_cache_directory();
-    refresh_filter_list_cache(&filter_cache_dir, &startup_prefs);
+
+    // Never block browser startup on remote filter subscriptions. Use the
+    // last known-good cache immediately; refresh stale/missing lists off the
+    // UI thread so a slow network cannot make the window appear frozen.
+    let (filter_update_tx, filter_update_rx) = std::sync::mpsc::channel();
+    let refresh_cache_dir = filter_cache_dir.clone();
+    let refresh_prefs = startup_prefs.clone();
+    if let Err(err) = std::thread::Builder::new()
+        .name("nova-filter-updater".to_string())
+        .spawn(move || {
+            refresh_filter_list_cache(&refresh_cache_dir, &refresh_prefs);
+            let _ = filter_update_tx.send(());
+        })
+    {
+        warn!("NOVA Shield updater could not be started: {err}");
+    }
 
     let event_loop = EventLoop::new();
     let base_window = WindowBuilder::new()
@@ -2380,7 +3685,6 @@ fn main() -> wry::Result<()> {
         "chrome.ready",
     )));
     let active: SharedActive = Rc::new(Cell::new(1));
-    let next_id = Rc::new(Cell::new(2_u64));
     let fullscreen = Rc::new(Cell::new(startup_prefs.start_fullscreen));
     let video_fullscreen = Rc::new(Cell::new(false));
     let restore_fullscreen = Rc::new(Cell::new(startup_prefs.start_fullscreen));
@@ -2401,7 +3705,9 @@ fn main() -> wry::Result<()> {
     let web_context: SharedWebContext =
         Rc::new(RefCell::new(WebContext::new(Some(profile_directory))));
 
-    // Erste Seite wird als Start-Dashboard geladen.
+    // Restore the last browser session without touching the WebKit profile.
+    // The persistent library stores only tab URLs and metadata, not cookies.
+    let first_snapshot = restored_session.first().cloned().unwrap_or_default();
     let first_page = {
         let mut context = web_context.borrow_mut();
         make_page_view(
@@ -2420,15 +3726,75 @@ fn main() -> wry::Result<()> {
             &restore_fullscreen,
             &size,
             &shield_runtime,
+            &library,
         )?
     };
     apply_adblock_to_new_view(&first_page, &startup_prefs, &shield_runtime);
     tabs.borrow_mut().push(BrowserTab {
         id: 1,
-        title: localized_text(&startup_prefs.language, "chrome.new_tab"),
-        url: HOME_URL.to_string(),
-        view: first_page,
+        title: if first_snapshot.title.trim().is_empty() {
+            localized_text(&startup_prefs.language, "chrome.new_tab")
+        } else { first_snapshot.title.clone() },
+        url: if is_http_url(&first_snapshot.url) { first_snapshot.url.clone() } else { HOME_URL.to_string() },
+        pinned: first_snapshot.pinned,
+        group: first_snapshot.group.clone(),
+        view: Rc::clone(&first_page),
     });
+    if is_http_url(&first_snapshot.url) {
+        let _ = first_page.load_url(&first_snapshot.url);
+    }
+
+    for (index, snapshot) in restored_session.iter().enumerate().skip(1) {
+        let id = index as u64 + 1;
+        let view = {
+            let mut context = web_context.borrow_mut();
+            make_page_view(
+                id,
+                &mut *context,
+                &fixed,
+                initial_size,
+                &tabs,
+                &active,
+                &chrome,
+                &status,
+                &preferences,
+                &window,
+                &fullscreen,
+                &video_fullscreen,
+                &restore_fullscreen,
+                &size,
+                &shield_runtime,
+                &library,
+            )?
+        };
+        apply_adblock_to_new_view(&view, &startup_prefs, &shield_runtime);
+        let restored_url = if is_http_url(&snapshot.url) { snapshot.url.clone() } else { HOME_URL.to_string() };
+        tabs.borrow_mut().push(BrowserTab {
+            id,
+            title: if snapshot.title.trim().is_empty() {
+                localized_text(&startup_prefs.language, "chrome.new_tab")
+            } else { snapshot.title.clone() },
+            url: restored_url.clone(),
+            pinned: snapshot.pinned,
+            group: snapshot.group.clone(),
+            view: Rc::clone(&view),
+        });
+        if is_http_url(&restored_url) {
+            let _ = view.load_url(&restored_url);
+        }
+    }
+
+    let restored_active = {
+        let current = tabs.borrow();
+        current.get(saved_active_index.min(current.len().saturating_sub(1)))
+            .map(|tab| tab.id).unwrap_or(1)
+    };
+    active.set(restored_active);
+    let next_id = Rc::new(Cell::new(
+        tabs.borrow().iter().map(|tab| tab.id).max().unwrap_or(1).saturating_add(1)
+    ));
+    update_visibility(&tabs, restored_active);
+    persist_session(&tabs, &active, &library);
     refresh_adblock_filter(startup_prefs.clone(), &tabs, &shield_runtime);
 
     // Browser-Chrome ist eine separate lokale WebView über der Webseitenfläche.
@@ -2444,6 +3810,7 @@ fn main() -> wry::Result<()> {
     let preferences_for_ipc = Rc::clone(&preferences);
     let web_context_for_ipc = Rc::clone(&web_context);
     let shield_for_ipc = Rc::clone(&shield_runtime);
+    let library_for_ipc = Arc::clone(&library);
     let video_fullscreen_for_ipc = Rc::clone(&video_fullscreen);
     let restore_fullscreen_for_ipc = Rc::clone(&restore_fullscreen);
 
@@ -2487,7 +3854,290 @@ fn main() -> wry::Result<()> {
                         &chrome_for_ipc,
                         &status_for_ipc,
                         &preferences_for_ipc,
+                        &library_for_ipc,
                     );
+                }
+                "search-suggestions" => {
+                    let query = value.trim().to_string();
+                    let suggestions = search_suggestions(&query, &library_for_ipc);
+                    if let Some(view) = chrome_for_ipc.borrow().clone() {
+                        if let (Ok(encoded), Ok(query_json)) = (
+                            serde_json::to_string(&suggestions),
+                            serde_json::to_string(&query),
+                        ) {
+                            let script = format!("window.novaSuggestions && window.novaSuggestions({encoded}, {query_json});");
+                            let _ = view.evaluate_script(&script);
+                        }
+
+                        let (sender, receiver) = std::sync::mpsc::channel();
+                        let worker_query = query.clone();
+                        if std::thread::Builder::new()
+                            .name("nova-chrome-search-suggestions".to_string())
+                            .spawn(move || {
+                                let remote = remote_search_suggestions(worker_query);
+                                let _ = sender.send(remote);
+                            })
+                            .is_ok()
+                        {
+                            let chrome_for_remote = Rc::clone(&chrome_for_ipc);
+                            glib::timeout_add_local(Duration::from_millis(40), move || {
+                                match receiver.try_recv() {
+                                    Ok(remote) => {
+                                        let merged = merge_search_suggestions(suggestions.clone(), remote);
+                                        if let (Ok(encoded), Ok(query_json)) = (
+                                            serde_json::to_string(&merged),
+                                            serde_json::to_string(&query),
+                                        ) {
+                                            let chrome_view = { chrome_for_remote.borrow().clone() };
+                                            if let Some(view) = chrome_view {
+                                                let script = format!("window.novaSuggestions && window.novaSuggestions({encoded}, {query_json});");
+                                                let _ = view.evaluate_script(&script);
+                                            }
+                                        }
+                                        glib::ControlFlow::Break
+                                    }
+                                    Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                                    Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+                                }
+                            });
+                        }
+                    }
+                }
+                "get-library" => {
+                    sync_library_pages(&tabs_for_ipc, &library_for_ipc);
+                }
+                "bookmark-current" => {
+                    let current = {
+                        let current_tabs = tabs_for_ipc.borrow();
+                        current_tabs.iter().find(|tab| tab.id == active_for_ipc.get()).map(|tab| {
+                            let live_url = tab.view.url().ok()
+                                .filter(|url| is_http_url(url))
+                                .unwrap_or_else(|| tab.url.clone());
+                            let live_title = tab.view.webview().title()
+                                .map(|title| title.to_string())
+                                .filter(|title| !title.trim().is_empty())
+                                .unwrap_or_else(|| tab.title.clone());
+                            (live_url, live_title)
+                        })
+                    };
+                    if let Some((url, title)) = current {
+                        if is_http_url(&url) {
+                            let was_saved = library_for_ipc.lock()
+                                .map(|data| data.is_bookmarked(&url))
+                                .unwrap_or(false);
+                            let success = if let Ok(mut data) = library_for_ipc.lock() {
+                                if was_saved {
+                                    data.remove_bookmark(&url);
+                                    true
+                                } else {
+                                    data.add_bookmark(&url, &title, None)
+                                }
+                            } else {
+                                false
+                            };
+                            if success {
+                                let message = if was_saved { "Lesezeichen entfernt" } else { "Lesezeichen gespeichert" };
+                                set_status(message, &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc);
+                            } else {
+                                set_status("Lesezeichen konnten nicht gespeichert werden", &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc);
+                            }
+                            sync_bookmark_bar(&chrome_for_ipc, &library_for_ipc);
+                            sync_library_pages(&tabs_for_ipc, &library_for_ipc);
+                            sync_home_pages(&tabs_for_ipc, &library_for_ipc);
+                        } else {
+                            set_status("Diese interne Seite kann nicht als Lesezeichen gespeichert werden", &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc);
+                        }
+                    }
+                }
+                "remove-bookmark" => {
+                    if let Ok(mut data) = library_for_ipc.lock() { data.remove_bookmark(value); }
+                    sync_bookmark_bar(&chrome_for_ipc, &library_for_ipc);
+                    sync_library_pages(&tabs_for_ipc, &library_for_ipc);
+                    sync_home_pages(&tabs_for_ipc, &library_for_ipc);
+                }
+                "add-folder" => {
+                    if let Ok(mut data) = library_for_ipc.lock() { data.add_folder(value); }
+                    sync_library_pages(&tabs_for_ipc, &library_for_ipc);
+                    sync_home_pages(&tabs_for_ipc, &library_for_ipc);
+                }
+                "move-bookmark" => {
+                    if let Ok(payload) = serde_json::from_str::<Value>(value) {
+                        let url = payload.get("url").and_then(Value::as_str).unwrap_or("");
+                        let folder = payload.get("folder").and_then(Value::as_str).unwrap_or("");
+                        if let Ok(mut data) = library_for_ipc.lock() { data.move_bookmark(url, folder); }
+                    }
+                    sync_bookmark_bar(&chrome_for_ipc, &library_for_ipc);
+                    sync_library_pages(&tabs_for_ipc, &library_for_ipc);
+                    sync_home_pages(&tabs_for_ipc, &library_for_ipc);
+                }
+                "clear-history" => {
+                    if let Ok(mut data) = library_for_ipc.lock() { data.clear_history(); }
+                    sync_library_pages(&tabs_for_ipc, &library_for_ipc);
+                    sync_home_pages(&tabs_for_ipc, &library_for_ipc);
+                }
+                "clear-downloads" => {
+                    if let Ok(mut data) = library_for_ipc.lock() { data.clear_downloads(); }
+                    sync_library_pages(&tabs_for_ipc, &library_for_ipc);
+                }
+                "open-library-item" => {
+                    navigate_tab(active_for_ipc.get(), value, &tabs_for_ipc, &active_for_ipc,
+                        &chrome_for_ipc, &status_for_ipc, &preferences_for_ipc, &library_for_ipc);
+                }
+                "open-download" => open_download_path(value, false),
+                "show-download" => open_download_path(value, true),
+                "retry-download" => {
+                    if is_http_url(value) {
+                        let id = next_id_for_ipc.get();
+                        next_id_for_ipc.set(id.saturating_add(1));
+                        match create_tab(
+                            id,
+                            "Download retry".to_string(),
+                            value.to_string(),
+                            false,
+                            String::new(),
+                            &web_context_for_ipc,
+                            &fixed_for_ipc,
+                            &size_for_ipc,
+                            &tabs_for_ipc,
+                            &active_for_ipc,
+                            &chrome_for_ipc,
+                            &status_for_ipc,
+                            &preferences_for_ipc,
+                            &window_for_ipc,
+                            &fullscreen_for_ipc,
+                            &video_fullscreen_for_ipc,
+                            &restore_fullscreen_for_ipc,
+                            &shield_for_ipc,
+                            &library_for_ipc,
+                        ) {
+                            Ok(()) => set_status(
+                                "Retrying download in a new tab…",
+                                &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc,
+                            ),
+                            Err(err) => set_status(
+                                format!("Download retry failed: {err}"),
+                                &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc,
+                            ),
+                        }
+                    }
+                }
+                "reopen-closed" => {
+                    let closed = library_for_ipc.lock().ok().and_then(|mut data| {
+                        if value.trim().is_empty() {
+                            data.take_last_closed_tab()
+                        } else {
+                            data.take_closed_tab(value.trim())
+                        }
+                    });
+                    if let Some(closed) = closed {
+                        let id = next_id_for_ipc.get();
+                        next_id_for_ipc.set(id.saturating_add(1));
+                        if let Err(err) = create_tab(
+                            id,
+                            closed.title,
+                            closed.url,
+                            closed.pinned,
+                            closed.group,
+                            &web_context_for_ipc,
+                            &fixed_for_ipc,
+                            &size_for_ipc,
+                            &tabs_for_ipc,
+                            &active_for_ipc,
+                            &chrome_for_ipc,
+                            &status_for_ipc,
+                            &preferences_for_ipc,
+                            &window_for_ipc,
+                            &fullscreen_for_ipc,
+                            &video_fullscreen_for_ipc,
+                            &restore_fullscreen_for_ipc,
+                            &shield_for_ipc,
+                            &library_for_ipc,
+                        ) {
+                            warn!("Recently closed tab could not be restored: {err}");
+                        }
+                    } else {
+                        set_status(
+                            "No recently closed tab to restore",
+                            &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc,
+                        );
+                    }
+                    sync_library_pages(&tabs_for_ipc, &library_for_ipc);
+                }
+                "forget-permission" => {
+                    if let Ok(payload) = serde_json::from_str::<Value>(value) {
+                        let origin = payload.get("origin").and_then(Value::as_str).unwrap_or("");
+                        let kind = payload.get("kind").and_then(Value::as_str).unwrap_or("");
+                        if let Ok(mut data) = library_for_ipc.lock() { data.forget_permission(origin, kind); }
+                    }
+                    sync_library_pages(&tabs_for_ipc, &library_for_ipc);
+                }
+                "toggle-site-shield" => toggle_site_shield(
+                    &tabs_for_ipc, &active_for_ipc, &preferences_for_ipc, &shield_for_ipc,
+                    &chrome_for_ipc, &status_for_ipc,
+                ),
+                "toggle-pin" => {
+                    if let Ok(id) = value.parse::<u64>() {
+                        if let Some(tab) = tabs_for_ipc.borrow_mut().iter_mut().find(|tab| tab.id == id) {
+                            tab.pinned = !tab.pinned;
+                        }
+                        tabs_for_ipc.borrow_mut().sort_by_key(|tab| !tab.pinned);
+                        persist_session(&tabs_for_ipc, &active_for_ipc, &library_for_ipc);
+                    }
+                }
+                "set-tab-group" => {
+                    if let Ok(payload) = serde_json::from_str::<Value>(value) {
+                        let id = payload.get("id").and_then(Value::as_u64);
+                        let group = payload.get("group").and_then(Value::as_str).unwrap_or("").trim();
+                        if let Some(id) = id {
+                            if let Some(tab) = tabs_for_ipc.borrow_mut().iter_mut().find(|tab| tab.id == id) {
+                                tab.group = group.chars().take(32).collect();
+                            }
+                            persist_session(&tabs_for_ipc, &active_for_ipc, &library_for_ipc);
+                        }
+                    }
+                }
+                "duplicate-tab" => {
+                    if let Ok(id) = value.parse::<u64>() {
+                        let details = {
+                            let current = tabs_for_ipc.borrow();
+                            current.iter().find(|tab| tab.id == id)
+                                .map(|tab| (tab.title.clone(), tab.url.clone(), tab.pinned, tab.group.clone()))
+                        };
+                        if let Some((title, url, pinned, group)) = details {
+                            let id = next_id_for_ipc.get();
+                            next_id_for_ipc.set(id.saturating_add(1));
+                            let restore_url = if is_http_url(&url) { url } else { HOME_URL.to_string() };
+                            if let Err(err) = create_tab(
+                                id, title, restore_url, pinned, group, &web_context_for_ipc,
+                                &fixed_for_ipc, &size_for_ipc, &tabs_for_ipc, &active_for_ipc,
+                                &chrome_for_ipc, &status_for_ipc, &preferences_for_ipc,
+                                &window_for_ipc, &fullscreen_for_ipc, &video_fullscreen_for_ipc,
+                                &restore_fullscreen_for_ipc, &shield_for_ipc, &library_for_ipc,
+                            ) {
+                                warn!("Tab could not be duplicated: {err}");
+                            }
+                        }
+                    }
+                }
+                "close-other-tabs" => {
+                    if let Ok(keep_id) = value.parse::<u64>() {
+                        let closed = {
+                            let current = tabs_for_ipc.borrow();
+                            current.iter().filter(|tab| tab.id != keep_id && !tab.pinned)
+                                .map(|tab| ClosedTab { url: tab.url.clone(), title: tab.title.clone(),
+                                    closed_at: 0, pinned: tab.pinned, group: tab.group.clone() })
+                                .collect::<Vec<_>>()
+                        };
+                        if let Ok(mut data) = library_for_ipc.lock() {
+                            for tab in closed { data.record_closed_tab(tab); }
+                        }
+                        tabs_for_ipc.borrow_mut().retain(|tab| tab.id == keep_id || tab.pinned);
+                        active_for_ipc.set(keep_id);
+                        update_visibility(&tabs_for_ipc, keep_id);
+                        resize_webviews(size_for_ipc.get(), &chrome_for_ipc, &tabs_for_ipc,
+                            &active_for_ipc, &video_fullscreen_for_ipc);
+                        persist_session(&tabs_for_ipc, &active_for_ipc, &library_for_ipc);
+                    }
                 }
                 "back" => {
                     let active_view = {
@@ -2538,6 +4188,28 @@ fn main() -> wry::Result<()> {
                         &status_for_ipc,
                         &preferences_for_ipc,
                     );
+                    persist_session(&tabs_for_ipc, &active_for_ipc, &library_for_ipc);
+                }
+                "open-library" => {
+                    let id = next_id_for_ipc.get();
+                    next_id_for_ipc.set(id.saturating_add(1));
+                    let section = match value {
+                        "history" | "downloads" | "closed" | "permissions" => value,
+                        _ => "bookmarks",
+                    };
+                    match create_library_tab(
+                        id, section, &web_context_for_ipc, &fixed_for_ipc, &size_for_ipc,
+                        &tabs_for_ipc, &active_for_ipc, &chrome_for_ipc, &status_for_ipc,
+                        &preferences_for_ipc, &window_for_ipc, &fullscreen_for_ipc,
+                        &video_fullscreen_for_ipc, &restore_fullscreen_for_ipc,
+                        &shield_for_ipc, &library_for_ipc,
+                    ) {
+                        Ok(()) => set_status(
+                            format!("NOVA Library · {section}"),
+                            &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc,
+                        ),
+                        Err(err) => warn!("NOVA Library could not be opened: {err}"),
+                    }
                 }
                 "open-settings" => {
                     let id = next_id_for_ipc.get();
@@ -2561,6 +4233,7 @@ fn main() -> wry::Result<()> {
                             &restore_fullscreen_for_ipc,
                             &size_for_ipc,
                             &shield_for_ipc,
+                            &library_for_ipc,
                         )
                     };
                     match page_result {
@@ -2609,9 +4282,12 @@ fn main() -> wry::Result<()> {
                                         )
                                     ),
                                     url: "nova://settings".to_string(),
+                                    pinned: false,
+                                    group: String::new(),
                                     view,
                                 });
                                 active_for_ipc.set(id);
+                                persist_session(&tabs_for_ipc, &active_for_ipc, &library_for_ipc);
                                 set_status(
                                     localized_text(
                                         &settings_snapshot.language,
@@ -2661,6 +4337,7 @@ fn main() -> wry::Result<()> {
                             &restore_fullscreen_for_ipc,
                             &size_for_ipc,
                             &shield_for_ipc,
+                            &library_for_ipc,
                         )
                     };
                     match page_result {
@@ -2684,9 +4361,12 @@ fn main() -> wry::Result<()> {
                                     "chrome.new_tab",
                                 ),
                                 url: HOME_URL.to_string(),
+                                pinned: false,
+                                group: String::new(),
                                 view,
                             });
                             active_for_ipc.set(id);
+                            persist_session(&tabs_for_ipc, &active_for_ipc, &library_for_ipc);
                             let language = { preferences_for_ipc.borrow().language.clone() };
                             set_status(
                                 localized_text(&language, "status.new_tab_opened"),
@@ -2720,11 +4400,27 @@ fn main() -> wry::Result<()> {
                             &chrome_for_ipc,
                             &status_for_ipc,
                             &preferences_for_ipc,
+                            &size_for_ipc,
+                            &video_fullscreen_for_ipc,
                         );
+                        persist_session(&tabs_for_ipc, &active_for_ipc, &library_for_ipc);
                     }
                 }
                 "close-tab" => {
                     let id = active_for_ipc.get();
+                    let closing = {
+                        let current = tabs_for_ipc.borrow();
+                        current.iter().find(|tab| tab.id == id).map(|tab| ClosedTab {
+                            url: tab.url.clone(),
+                            title: tab.title.clone(),
+                            closed_at: 0,
+                            pinned: tab.pinned,
+                            group: tab.group.clone(),
+                        })
+                    };
+                    if let Some(closed) = closing {
+                        if let Ok(mut data) = library_for_ipc.lock() { data.record_closed_tab(closed); }
+                    }
                     let len = tabs_for_ipc.borrow().len();
                     if len <= 1 {
                         let only_view = tabs_for_ipc
@@ -2760,9 +4456,17 @@ fn main() -> wry::Result<()> {
 
                             active_for_ipc.set(new_id);
                             update_visibility(&tabs_for_ipc, new_id);
+                            resize_webviews(
+                                size_for_ipc.get(),
+                                &chrome_for_ipc,
+                                &tabs_for_ipc,
+                                &active_for_ipc,
+                                &video_fullscreen_for_ipc,
+                            );
                         }
                     }
                     let language = { preferences_for_ipc.borrow().language.clone() };
+                    persist_session(&tabs_for_ipc, &active_for_ipc, &library_for_ipc);
                     set_status(
                         localized_text(&language, "status.tab_closed"),
                         &chrome_for_ipc,
@@ -2833,12 +4537,67 @@ fn main() -> wry::Result<()> {
                 &active_for_ipc,
                 &status_for_ipc,
             );
+            sync_bookmark_bar(&chrome_for_ipc, &library_for_ipc);
+            sync_bookmark_state(&chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &library_for_ipc);
+            sync_shield_site_button(
+                &chrome_for_ipc,
+                &tabs_for_ipc,
+                &active_for_ipc,
+                &preferences_for_ipc,
+            );
+            sync_home_pages(&tabs_for_ipc, &library_for_ipc);
         })
         .build_gtk(&fixed)?;
 
     *chrome.borrow_mut() = Some(Rc::new(chrome_view));
     sync_chrome(&chrome, &tabs, &active, &status);
+    sync_bookmark_bar(&chrome, &library);
+    sync_bookmark_state(&chrome, &tabs, &active, &library);
+    sync_shield_site_button(&chrome, &tabs, &active, &preferences);
     apply_chrome_preferences(&chrome, &startup_prefs);
+
+    // Once background downloads finish, compile and attach the refreshed
+    // filter set on the GTK main context. The first launch therefore starts
+    // immediately with cached/fallback rules and upgrades Shield in-place.
+    let tabs_for_filter_refresh = Rc::clone(&tabs);
+    let shield_for_filter_refresh = Rc::clone(&shield_runtime);
+    let prefs_for_filter_refresh = Rc::clone(&preferences);
+    glib::timeout_add_local(Duration::from_millis(350), move || {
+        match filter_update_rx.try_recv() {
+            Ok(()) => {
+                let snapshot = prefs_for_filter_refresh.borrow().clone();
+                if snapshot.adblock_enabled {
+                    if let Err(err) = rebuild_native_filter(&snapshot, &shield_for_filter_refresh) {
+                        warn!("NOVA Shield refreshed rules could not be compiled: {err}");
+                    }
+                }
+                refresh_adblock_filter(
+                    snapshot,
+                    &tabs_for_filter_refresh,
+                    &shield_for_filter_refresh,
+                );
+                glib::ControlFlow::Break
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+        }
+    });
+
+    // Poll only the active download files for real bytes written. Wry does not
+    // expose total response size/progress, so the UI uses an indeterminate bar
+    // and this byte counter rather than inventing a percentage.
+    let download_progress_library = Arc::clone(&library);
+    let download_progress_tabs = Rc::clone(&tabs);
+    glib::timeout_add_local(Duration::from_millis(900), move || {
+        let changed = download_progress_library
+            .lock()
+            .map(|mut data| data.refresh_download_progress())
+            .unwrap_or(false);
+        if changed {
+            sync_library_pages(&download_progress_tabs, &download_progress_library);
+        }
+        glib::ControlFlow::Continue
+    });
     fixed.show_all();
 
     // Vollbild wird bereits beim Erzeugen des Fensters angefordert.
@@ -2851,6 +4610,7 @@ fn main() -> wry::Result<()> {
     let tabs_for_events = Rc::clone(&tabs);
     let active_for_events = Rc::clone(&active);
     let video_fullscreen_for_events = Rc::clone(&video_fullscreen);
+    let library_for_events = Arc::clone(&library);
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -2860,6 +4620,7 @@ fn main() -> wry::Result<()> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                persist_session(&tabs_for_events, &active_for_events, &library_for_events);
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent {
@@ -2884,9 +4645,34 @@ fn main() -> wry::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AddressTarget, escape_html, resolve_address};
+    use super::{
+        AddressTarget, BrowserPrefs, HOME_URL, adblock_initialization_script, escape_html,
+        download_destination_from_candidates, page_ipc_action_allowed, resolve_address,
+        selected_filter_lists,
+    };
     use adblock::{FilterSet, lists::ParseOptions};
     use serde_json::Value;
+    use std::path::Path;
+
+    #[test]
+    fn default_shield_includes_adguard_base_and_tracking_lists() {
+        let selected = selected_filter_lists(&BrowserPrefs::default());
+        assert!(selected.contains(&"adguard-base"));
+        assert!(selected.contains(&"adguard-tracking"));
+    }
+
+    #[test]
+    fn shield_initialization_contains_popup_and_youtube_protections() {
+        let script = adblock_initialization_script(&BrowserPrefs::default());
+        assert!(script.contains("\"blockPopups\":true"));
+        assert!(script.contains("youtube\\.com"));
+        assert!(script.contains("trySkipAd"));
+        assert!(!script.contains("new MutationObserver"));
+        assert!(!script.contains("XMLHttpRequest"));
+        assert!(!script.contains("fetchWrapped"));
+        assert!(!script.contains("sendBeacon"));
+        assert!(!script.contains("querySelectorAll('body *')"));
+    }
 
     #[test]
     fn accepts_https_urls() {
@@ -2909,6 +4695,33 @@ mod tests {
         match resolve_address("rust browser engine").expect("search query") {
             AddressTarget::Search(query) => assert_eq!(query, "rust browser engine"),
             AddressTarget::Web(_) => panic!("expected a search query"),
+        }
+    }
+
+    #[test]
+    fn keyword_search_shortcuts_open_their_target_search_pages() {
+        let cases = [
+            ("!yt cats", "www.youtube.com", "search_query"),
+            ("!w rust", "en.wikipedia.org", "search"),
+            ("!gh webkit", "github.com", "q"),
+            ("!r linux", "www.reddit.com", "q"),
+        ];
+        for (input, host, parameter) in cases {
+            match resolve_address(input).expect("shortcut should resolve") {
+                AddressTarget::Web(url) => {
+                    assert_eq!(url.host_str(), Some(host));
+                    assert!(url.query_pairs().any(|(key, value)| key == parameter && !value.is_empty()));
+                }
+                AddressTarget::Search(_) => panic!("expected shortcut to open a target search page"),
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_shortcut_prefix_remains_a_nova_search_query() {
+        match resolve_address("!unknown query").expect("plain query") {
+            AddressTarget::Search(query) => assert_eq!(query, "!unknown query"),
+            AddressTarget::Web(_) => panic!("unknown keywords must not bypass NOVA Search"),
         }
     }
 
@@ -2955,13 +4768,17 @@ mod tests {
     }
 
     #[test]
-    fn adblock_script_contains_balanced_domains_and_allowlist() {
+    fn adblock_script_keeps_allowlist_and_avoids_per_request_wrappers() {
         let mut prefs = super::BrowserPrefs::default();
         prefs.adblock_allowlist = "example.com".to_string();
         let script = super::adblock_initialization_script(&prefs);
-        assert!(script.contains("doubleclick.net"));
         assert!(script.contains("example.com"));
-        assert!(script.contains("Blocked by NOVA Shield"));
+        assert!(script.contains("state.pageIsAllowed"));
+        assert!(!script.contains("doubleclick.net"));
+        assert!(!script.contains("Blocked by NOVA Shield"));
+        assert!(!script.contains("XMLHttpRequest"));
+        assert!(!script.contains("fetchWrapped"));
+        assert!(!script.contains("sendBeacon"));
     }
 
     #[test]
@@ -2989,6 +4806,7 @@ mod tests {
         assert!(rules.as_array().is_some());
         let text = String::from_utf8(json_bytes).expect("UTF-8 JSON");
         assert!(text.contains("ytp-ad-overlay-container"));
+        assert!(text.contains("doubleclick"), "compiled native rules retain the built-in host block rules");
         // adblock-rust converts ABP host patterns to WebKit regular expressions
         // (for example, the dots in youtube.com are escaped). Check the stable
         // endpoint path rather than the uncompiled source-rule spelling.
@@ -3081,7 +4899,7 @@ mod tests {
 
     #[test]
     fn priority_rules_cover_reported_ad_script_providers() {
-        let mut prefs = super::BrowserPrefs::default();
+        let prefs = super::BrowserPrefs::default();
         let cache_dir =
             std::env::temp_dir().join(format!("nova-priority-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&cache_dir);
@@ -3137,13 +4955,23 @@ mod tests {
     }
 
     #[test]
-    fn strict_mode_enables_annoyance_and_cookie_lists() {
+    fn strict_mode_enables_annoyance_cookie_and_hagezi_lists() {
         let mut prefs = super::BrowserPrefs::default();
         prefs.adblock_mode = "strict".to_string();
         let lists = super::selected_filter_lists(&prefs);
         assert!(lists.contains(&"fanboy-annoyance"));
         assert!(lists.contains(&"easylist-cookie"));
         assert!(lists.contains(&"ublock-annoyances"));
+        assert!(lists.contains(&"hagezi-pro-mini"));
+        assert!(
+            super::FILTER_LISTS.iter().any(|(name, url)| *name == "hagezi-pro-mini"
+                && *url == "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt")
+        );
+    }
+
+    #[test]
+    fn balanced_mode_does_not_enable_the_large_strict_only_hagezi_list() {
+        assert!(!super::selected_filter_lists(&super::BrowserPrefs::default()).contains(&"hagezi-pro-mini"));
     }
 
     #[test]
@@ -3202,9 +5030,155 @@ mod tests {
     }
 
     #[test]
-    fn accepts_raw_adblock_lists_without_metadata_when_rules_are_present() {
-        let body = format!("{}\n||ads.example.test^\n", "# comment\n".repeat(120));
-        assert!(super::valid_filter_list(&body));
-        assert!(!super::valid_filter_list("<html>not a filter list</html>"));
+    fn popup_blocking_is_enabled_by_default() {
+        assert!(super::BrowserPrefs::default().block_popups);
     }
+
+    #[test]
+    fn custom_filter_rules_are_empty_by_default() {
+        assert!(
+            super::BrowserPrefs::default()
+                .custom_filter_rules
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn custom_filter_rules_keep_abp_syntax_and_drop_unrelated_content() {
+        let sanitized = super::sanitize_custom_filter_rules(
+            "! user rules\n||ads.example^\nads.example.net\nexample.com##.sponsored\n<script>alert(1)</script>\nplain text\n",
+        );
+        assert_eq!(
+            sanitized,
+            "! user rules\n||ads.example^\nads.example.net\nexample.com##.sponsored\n"
+        );
+    }
+
+    #[test]
+    fn custom_filter_rules_obey_total_size_and_line_limits() {
+        let long_rule = format!("||{}.example^\n", "a".repeat(180));
+        let oversized = long_rule.repeat(super::MAX_CUSTOM_FILTER_LINES);
+        let sanitized = super::sanitize_custom_filter_rules(&oversized);
+        assert!(sanitized.len() <= super::MAX_CUSTOM_FILTER_BYTES);
+        assert!(sanitized.lines().count() <= super::MAX_CUSTOM_FILTER_LINES);
+        assert!(
+            !super::sanitize_custom_filter_rules(&format!("||{}^\n", "a".repeat(5_000)))
+                .contains("aaaa")
+        );
+    }
+
+    #[test]
+    fn accepts_small_raw_adblock_lists_without_metadata() {
+        assert!(super::valid_filter_list("||ads.example.test^\n"));
+        assert!(super::valid_filter_list("example.com##.ad-banner\n"));
+    }
+
+    #[test]
+    fn rejects_html_and_header_only_filter_downloads() {
+        assert!(!super::valid_filter_list("<html>not a filter list</html>"));
+        assert!(!super::valid_filter_list(
+            "[Adblock Plus 2.0]\n! Title: fake response\n! Version: 1\n"
+        ));
+    }
+
+    #[test]
+    fn rejects_filter_downloads_over_the_size_limit() {
+        let oversized = "x".repeat(super::MAX_FILTER_LIST_BYTES + 1);
+        assert!(!super::valid_filter_list(&oversized));
+    }
+
+    #[test]
+    fn shared_context_download_handlers_choose_the_same_destination() {
+        let root = std::env::temp_dir().join(format!(
+            "nova-download-determinism-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("temporary test root");
+        let download_dir = root.join("downloads");
+
+        let first = download_destination_from_candidates(
+            [download_dir.clone()],
+            "https://example.com/archive.iso",
+            Path::new("archive.iso"),
+        )
+        .expect("first download destination");
+        let second = download_destination_from_candidates(
+            [download_dir.clone()],
+            "https://example.com/archive.iso",
+            Path::new("archive.iso"),
+        )
+        .expect("second download destination");
+
+        assert_eq!(first, second);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn download_destination_falls_back_when_the_preferred_path_is_not_a_directory() {
+        let root = std::env::temp_dir().join(format!(
+            "nova-download-fallback-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("temporary test root");
+
+        let blocked_directory = root.join("not-a-directory");
+        std::fs::write(&blocked_directory, b"blocker").expect("create blocker file");
+        let fallback_directory = root.join("fallback");
+
+        let destination = download_destination_from_candidates(
+            [blocked_directory, fallback_directory.clone()],
+            "https://example.com/archive.iso",
+            Path::new("archive.iso"),
+        )
+        .expect("fallback download destination");
+
+        assert_eq!(destination.parent(), Some(fallback_directory.as_path()));
+        assert_eq!(
+            destination.file_name().and_then(|name| name.to_str()),
+            Some("archive.iso")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn page_ipc_is_scoped_to_trusted_internal_contexts() {
+        assert!(page_ipc_action_allowed(HOME_URL, "search"));
+        assert!(page_ipc_action_allowed("rust browser", "search"));
+        assert!(!page_ipc_action_allowed("https://example.com/", "search"));
+
+        assert!(page_ipc_action_allowed("nova://settings", "set-preference"));
+        assert!(page_ipc_action_allowed("nova://settings", "clear-data"));
+        assert!(!page_ipc_action_allowed(
+            "https://evil.example/",
+            "set-preference"
+        ));
+        assert!(!page_ipc_action_allowed(
+            "https://evil.example/",
+            "clear-data"
+        ));
+        assert!(!page_ipc_action_allowed(
+            "data:text/html,hi",
+            "set-language"
+        ));
+    }
+
+    #[test]
+    fn cosmetic_filtering_is_applied_by_native_page_load_not_page_ipc() {
+        assert!(!page_ipc_action_allowed(
+            "https://example.com/",
+            "nova-cosmetic-resources"
+        ));
+        assert!(!page_ipc_action_allowed(
+            "nova://settings",
+            "nova-cosmetic-resources"
+        ));
+        assert!(!page_ipc_action_allowed(
+            "data:text/html,hi",
+            "nova-cosmetic-generic"
+        ));
+    }
+
+
 }

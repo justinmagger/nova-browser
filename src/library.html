@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NOVA · Library</title>
+<style>
+:root{color-scheme:dark;--bg:#091321;--panel:#111f32;--panel2:#172943;--line:rgba(160,190,235,.14);--text:#eef5ff;--muted:#91a7c3;--mint:#8fe5d6;--blue:#9ab7ff;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:radial-gradient(ellipse at 50% 0%,#1c3555,#0b1727 52%,#091321 100%);color:var(--text)}
+body{padding:34px clamp(18px,4vw,48px) 56px}.wrap{max-width:1120px;margin:0 auto}
+.top{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:28px}.brand{display:flex;align-items:center;gap:12px}.mark{width:42px;height:42px;border-radius:13px;display:grid;place-items:center;background:linear-gradient(145deg,#bfe2ff,#83aaff 58%,#83dfd5);color:#112940;font-size:23px;font-weight:900;box-shadow:0 7px 25px #6899df3d}.brand strong{display:block;font-size:17px;letter-spacing:2px}.brand small{display:block;color:#8098b9;font-size:10px;letter-spacing:1.6px;margin-top:3px}
+.top-meta{color:var(--muted);font-size:11px}.heading{display:flex;align-items:end;justify-content:space-between;gap:15px;margin-bottom:18px}.heading h1{font-size:30px;letter-spacing:-.7px;margin:0 0 5px}.heading p{color:var(--muted);font-size:12px;margin:0}
+.tabs{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 18px}.tab{border:1px solid var(--line);border-radius:11px;padding:10px 14px;background:#13243a;color:#aabed8;font-size:12px;font-weight:700;cursor:pointer}.tab.active{background:linear-gradient(120deg,#8fe5d6,#a0b7ff);border-color:transparent;color:#10243a}
+.toolbar{display:flex;align-items:center;gap:10px;margin-bottom:14px}.filter{flex:1;min-width:0;height:42px;border-radius:12px;border:1px solid var(--line);background:#101f33;color:var(--text);padding:0 14px;outline:none}.filter:focus{border-color:#86b9e8;box-shadow:0 0 0 3px #79b4ef1c}.action{border:1px solid var(--line);border-radius:10px;padding:10px 13px;background:#1a2e49;color:#d9e8ff;font-size:11px;font-weight:750;cursor:pointer}.action.primary{background:linear-gradient(120deg,#91e4d7,#9cb5ff);color:#10243a;border:0}.action.danger{background:#522a3a;color:#ffdce4;border-color:#8f4c60}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:17px}.metric{padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:linear-gradient(145deg,#192d47,#112138)}.metric strong{display:block;font-size:21px}.metric span{display:block;margin-top:4px;color:var(--muted);font-size:10px;letter-spacing:.7px;text-transform:uppercase}
+.panel{border:1px solid var(--line);border-radius:17px;background:linear-gradient(145deg,#15263eF2,#101e31F5);box-shadow:0 14px 45px #0003;overflow:hidden}.panel-head{padding:17px 19px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px}.panel-head strong{font-size:13px}.panel-head span{font-size:10px;color:var(--muted)}
+.rows{padding:4px 18px}.item{display:flex;align-items:center;gap:14px;padding:14px 2px;border-bottom:1px solid #9bb9e41a}.item:last-child{border-bottom:0}.item-icon{width:34px;height:34px;flex:0 0 auto;border-radius:10px;background:#243b5a;display:grid;place-items:center;color:var(--mint);font-size:13px;font-weight:800}.item-main{min-width:0;flex:1}.item-title{display:block;color:#eff6ff;font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.item-sub{display:block;color:#8298b6;font-size:10px;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.item-actions{display:flex;gap:6px;flex:0 0 auto}.item-actions .action{padding:7px 9px;font-size:10px}
+.progress-track{height:3px;overflow:hidden;border-radius:4px;background:#253b56;margin-top:8px;max-width:230px}.progress-indeterminate{height:100%;width:35%;border-radius:4px;background:linear-gradient(90deg,#8fe5d6,#9ab7ff);animation:nova-progress 1.15s ease-in-out infinite alternate}@keyframes nova-progress{from{transform:translateX(-20%)}to{transform:translateX(190%)}}.empty{padding:48px 18px;text-align:center;color:var(--muted);font-size:12px;line-height:1.7}.folder-form{display:flex;gap:8px;align-items:center;padding:13px 18px;border-bottom:1px solid var(--line)}.folder-form input,.folder-form select{height:36px;min-width:0;border:1px solid var(--line);border-radius:9px;background:#0d1a2b;color:var(--text);padding:0 11px}.folder-form input{flex:1}.hint{color:#758ba8;font-size:10px;padding:12px 18px;line-height:1.6}
+@media(max-width:760px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.heading{align-items:start;flex-direction:column}.item{align-items:flex-start;flex-wrap:wrap}.item-actions{width:100%;padding-left:48px}.top{align-items:flex-start;flex-direction:column}}
+</style>
+</head>
+<body>
+<main class="wrap">
+<header class="top"><div class="brand"><div class="mark">N</div><div><strong>NOVA</strong><small>PERSONAL LIBRARY</small></div></div><div class="top-meta">Your data stays on this device</div></header>
+<section class="heading"><div><h1>Your library</h1><p>Bookmarks, browsing history, downloads and saved browser state.</p></div></section>
+<nav class="tabs" aria-label="Library sections">
+<button class="tab active" data-section="bookmarks">Bookmarks</button><button class="tab" data-section="history">History</button><button class="tab" data-section="downloads">Downloads</button><button class="tab" data-section="closed">Recently closed</button><button class="tab" data-section="permissions">Site permissions</button>
+</nav>
+<section class="metrics" id="metrics"></section>
+<div class="toolbar"><input id="filter" class="filter" placeholder="Filter this section…" autocomplete="off"><button id="clear-section" class="action danger" hidden>Clear section</button><button id="refresh" class="action">Refresh</button></div>
+<section class="panel"><div class="panel-head"><strong id="section-title">Bookmarks</strong><span id="section-count"></span></div><div id="folder-form" class="folder-form" hidden><select id="folder-filter" aria-label="Filter by folder"><option value="">All folders</option></select><input id="folder-name" placeholder="New folder name"><button id="add-folder" class="action primary">Create folder</button></div><div id="rows" class="rows"><div class="empty">Loading your library…</div></div><div class="hint" id="hint">Bookmarks, visits and browser records are stored in your local NOVA data directory.</div></section>
+</main>
+<script>
+let data={bookmarks:[],folders:[],history:[],search_history:[],downloads:[],closed_tabs:[],permissions:[]};
+let section="__START_SECTION__";
+let activeFolder="";
+const $=id=>document.getElementById(id);
+function send(action,value={}){if(window.ipc&&typeof window.ipc.postMessage==="function")window.ipc.postMessage(JSON.stringify({action:"library-action",value:JSON.stringify({action,section,...value})}));}
+function request(){if(window.ipc)window.ipc.postMessage(JSON.stringify({action:"library-ready",value:section}));}
+function makeButton(label,cls,callback){const b=document.createElement("button");b.className="action "+(cls||"");b.textContent=label;b.addEventListener("click",callback);return b;}
+function formatDate(seconds){if(!seconds)return "—";try{return new Date(seconds*1000).toLocaleString();}catch(_){return "—";}}
+function formatBytes(bytes){const value=Number(bytes)||0;if(!value)return "Size unavailable";const units=["B","KB","MB","GB"];let amount=value,index=0;while(amount>=1024&&index<units.length-1){amount/=1024;index++;}return amount.toFixed(index===0?0:1)+" "+units[index];}
+function showMetrics(){const values=[["Bookmarks",data.bookmarks.length],["History",data.history.length],["Downloads",data.downloads.length],["Closed tabs",data.closed_tabs.length]];$("metrics").replaceChildren(...values.map(([label,value])=>{const el=document.createElement("div");el.className="metric";const strong=document.createElement("strong");strong.textContent=value;const span=document.createElement("span");span.textContent=label;el.append(strong,span);return el;}));}
+function row(title,subtitle,icon,actions,progress=false){const item=document.createElement("article");item.className="item";const mark=document.createElement("span");mark.className="item-icon";mark.textContent=icon;const main=document.createElement("div");main.className="item-main";const t=document.createElement("span");t.className="item-title";t.textContent=title||"Untitled";const sub=document.createElement("span");sub.className="item-sub";sub.textContent=subtitle||"";main.append(t,sub);if(progress){const track=document.createElement("div");track.className="progress-track";const fill=document.createElement("div");fill.className="progress-indeterminate";track.append(fill);main.append(track);}const buttons=document.createElement("div");buttons.className="item-actions";for(const action of actions)buttons.append(makeButton(action.label,action.cls||"",action.run));item.append(mark,main,buttons);return item;}
+function render(){showMetrics();const q=$("filter").value.trim().toLowerCase();$("section-title").textContent=({bookmarks:"Bookmarks",history:"Browsing history",downloads:"Downloads",closed:"Recently closed tabs",permissions:"Website permissions"})[section];const rows=$("rows");rows.replaceChildren();let items=[];
+$("folder-form").hidden=section!=="bookmarks";
+if(section==="bookmarks"){
+ const folderSelect=$("folder-filter");
+ folderSelect.replaceChildren(new Option("All folders",""));
+ (Array.isArray(data.folders)?data.folders:[]).forEach(name=>folderSelect.add(new Option(name,name)));
+ if(activeFolder && !(data.folders||[]).includes(activeFolder))activeFolder="";
+ folderSelect.value=activeFolder;
+ items=data.bookmarks.filter(x=>(!activeFolder||x.folder===activeFolder)&&(x.title+" "+x.url+" "+x.folder).toLowerCase().includes(q));
+ for(const item of items){rows.append(row(item.title,item.url+" · "+item.folder,"★",[
+ {label:"Open",cls:"primary",run:()=>send("open-url",{url:item.url})},
+ {label:"Move",run:()=>{const folder=prompt("Move to folder",item.folder||"All bookmarks");if(folder)send("move-bookmark",{url:item.url,folder});}},
+ {label:"Remove",cls:"danger",run:()=>send("remove-bookmark",{url:item.url})}
+ ]));}
+ $("hint").textContent="Use the star in the browser toolbar to save the current page. Create folders above and move bookmarks between them.";
+}else if(section==="history"){
+ items=data.history.filter(x=>(x.title+" "+x.url).toLowerCase().includes(q));
+ for(const item of items){rows.append(row(item.title,item.url+" · "+formatDate(item.visited_at),"↺",[
+ {label:"Open",cls:"primary",run:()=>send("open-url",{url:item.url})}
+ ]));}
+ $("hint").textContent="History is local to this NOVA profile. Clearing history does not remove cookies or sign you out.";
+}else if(section==="downloads"){
+ items=data.downloads.filter(x=>(x.url+" "+x.path+" "+x.status).toLowerCase().includes(q));
+ for(const item of items){rows.append(row(item.path.split("/").pop()||"Download",item.status.toUpperCase()+" · "+formatBytes(item.size_bytes)+" · "+item.url,"↓",[
+ {label:"Open",cls:"primary",run:()=>send("open-download",{path:item.path})},
+ {label:"Show in folder",run:()=>send("show-download",{path:item.path})},
+ ...(item.status==="failed"||item.status==="interrupted"?[{label:"Retry",cls:"primary",run:()=>send("retry-download",{url:item.url})}]:[])
+ ],item.status==="downloading"));}
+ $("hint").textContent="WebKitGTK exposes start and completion events, but not a reliable byte-progress callback. NOVA shows real download state rather than invented percentages.";
+}else if(section==="closed"){
+ items=data.closed_tabs.filter(x=>(x.title+" "+x.url).toLowerCase().includes(q));
+ for(const item of items){rows.append(row(item.title,item.url+" · "+formatDate(item.closed_at),"↶",[
+ {label:"Reopen",cls:"primary",run:()=>send("reopen-closed",{url:item.url})},
+ ]));}
+ $("hint").textContent="Recently closed tabs are kept locally and survive browser restarts.";
+}else if(section==="permissions"){
+ items=data.permissions.filter(x=>(x.origin+" "+x.kind).toLowerCase().includes(q));
+ for(const item of items){rows.append(row(item.origin,item.kind+" · "+(item.allowed?"Always allowed":"Always blocked")+" · "+formatDate(item.updated_at),item.allowed?"✓":"⊘",[
+ {label:"Forget",cls:"danger",run:()=>send("forget-permission",{origin:item.origin,kind:item.kind})}
+ ]));}
+ $("hint").textContent="A forgotten decision is removed from NOVA's permission list. WebKit may retain an earlier origin decision until that page is reloaded or its website data is cleared.";
+}
+if(!items.length){const empty=document.createElement("div");empty.className="empty";empty.textContent=q?"No matching items.":"Nothing here yet.";rows.append(empty);}
+$("section-count").textContent=items.length+" items";
+}
+window.novaLibraryRender=function(payload,nextSection){if(payload&&typeof payload==="object")data=payload;section=nextSection||section;document.querySelectorAll(".tab").forEach(button=>button.classList.toggle("active",button.dataset.section===section));$("filter").value="";render();};
+window.novaLibraryRefresh=function(payload){if(payload&&typeof payload==="object"){data=payload;render();}};
+document.querySelectorAll(".tab").forEach(button=>button.addEventListener("click",()=>{section=button.dataset.section;request();}));
+$("filter").addEventListener("input",render);$("refresh").addEventListener("click",request);
+$("folder-filter").addEventListener("change",()=>{activeFolder=$("folder-filter").value;render();});
+$("clear-section").addEventListener("click",()=>{if(section==="history")send("clear-history");if(section==="downloads")send("clear-downloads");});
+const originalRender=window.novaLibraryRender;
+window.novaLibraryRender=function(payload,nextSection){originalRender(payload,nextSection);$("clear-section").hidden=!(section==="history"||section==="downloads");};
+$("add-folder").addEventListener("click",()=>{const name=$("folder-name").value.trim();if(name){send("add-folder",{name});$("folder-name").value="";}});
+$("folder-name").addEventListener("keydown",event=>{if(event.key==="Enter")$("add-folder").click();});
+request();
+</script>
+</body>
+</html>
