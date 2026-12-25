@@ -6,7 +6,8 @@
 - Added a dedicated library page with bookmark folder filtering, bookmark organization, history/download cleanup, file reveal/open, download retry and permission management.
 - Added toolbar controls for bookmarking, library/history/download access and site-level NOVA Shield exceptions.
 - Added immediate local-history and asynchronous local SearXNG autocomplete suggestions to the address bar and start page, plus !yt, !w, !gh and !r search shortcuts.
-- Personalized the start page with saved bookmarks and recently visited pages.
+- Personalized the start page with saved bookmarks, recent and most-visited pages; added up to 16 editable custom shortcut tiles with remove actions.
+- Moved NOVA Search requests off the GTK/WebKit UI thread and added a web-search fallback only when local NOVA Search is unavailable.
 - Added website permission prompts with one-time and persistent allow/block choices.
 - Added session restoration, pinned tabs, tab groups, duplicate/close-other actions and recently closed tab restoration.
 - Added keyboard shortcuts for bookmarks, history, downloads and recently closed tabs.
