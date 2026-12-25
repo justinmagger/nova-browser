@@ -123,7 +123,12 @@
     "settings.shield_turtlecute": "Additional community host list",
     "settings.shield_turtlecute_desc": "Optional Turtlecute test/host list. Downloaded only when enabled; it has separate CC BY-NC-SA 4.0 terms and is intended for non-commercial use. Restart NOVA after changing this option.",
     "settings.block_popups": "Block pop-up windows",
-    "settings.block_popups_desc": "Prevent websites from opening new windows and tabs automatically. Disable this only for sites that need pop-up sign-in or checkout flows."
+    "settings.block_popups_desc": "Prevent websites from opening new windows and tabs automatically. Disable this only for sites that need pop-up sign-in or checkout flows.",
+    "settings.custom_filters_title": "Custom filter rules",
+    "settings.custom_filters_desc": "Add one ABP/uBlock-compatible filter rule per line. NOVA applies rules that its adblock engine and WebKit can represent; unsupported features are ignored.",
+    "settings.custom_filters_hint": "Examples: ||ads.example^ and example.com##.ad-banner. Maximum 1 MiB / 20,000 lines. Reload tabs after saving.",
+    "settings.save_custom_filters": "Save custom rules",
+    "status.shield_custom_filters_saved": "Custom Shield rules saved. Reload tabs if a page still shows old content."
   },
   "de": {
     "chrome.new_tab": "Neuer Tab",
@@ -249,7 +254,12 @@
     "settings.shield_turtlecute": "Zusätzliche Community-Hostliste",
     "settings.shield_turtlecute_desc": "Optionale Turtlecute-Test-/Hostliste. Sie wird nur bei Aktivierung heruntergeladen und steht unter eigenen CC-BY-NC-SA-4.0-Bedingungen; sie ist für nicht kommerzielle Nutzung vorgesehen. NOVA nach der Änderung neu starten.",
     "settings.block_popups": "Pop-up-Fenster blockieren",
-    "settings.block_popups_desc": "Verhindert, dass Websites automatisch neue Fenster oder Tabs öffnen. Deaktiviere diese Option nur für Websites, die Pop-up-Anmeldungen oder Bezahlvorgänge benötigen."
+    "settings.block_popups_desc": "Verhindert, dass Websites automatisch neue Fenster oder Tabs öffnen. Deaktiviere diese Option nur für Websites, die Pop-up-Anmeldungen oder Bezahlvorgänge benötigen.",
+    "settings.custom_filters_title": "Eigene Filterregeln",
+    "settings.custom_filters_desc": "Füge pro Zeile eine ABP-/uBlock-kompatible Filterregel hinzu. NOVA wendet Regeln an, die die Filter-Engine und WebKit unterstützen; nicht unterstützte Funktionen werden ignoriert.",
+    "settings.custom_filters_hint": "Beispiele: ||ads.example^ und example.com##.ad-banner. Maximal 1 MiB / 20.000 Zeilen. Lade Tabs nach dem Speichern neu.",
+    "settings.save_custom_filters": "Eigene Regeln speichern",
+    "status.shield_custom_filters_saved": "Eigene Shield-Regeln gespeichert. Lade Tabs neu, falls eine Seite noch alte Inhalte zeigt."
   },
   "fr": {
     "chrome.new_tab": "Nouvel onglet",
@@ -375,7 +385,12 @@
     "settings.shield_turtlecute": "Liste communautaire supplémentaire de domaines",
     "settings.shield_turtlecute_desc": "Liste de test/domaines Turtlecute facultative. Elle n’est téléchargée que si elle est activée ; ses conditions CC BY-NC-SA 4.0 distinctes la réservent à un usage non commercial. Redémarrez NOVA après modification.",
     "settings.block_popups": "Bloquer les fenêtres pop-up",
-    "settings.block_popups_desc": "Empêche les sites d’ouvrir automatiquement de nouvelles fenêtres et de nouveaux onglets. Désactivez cette option uniquement pour les connexions ou paiements qui nécessitent une fenêtre pop-up."
+    "settings.block_popups_desc": "Empêche les sites d’ouvrir automatiquement de nouvelles fenêtres et de nouveaux onglets. Désactivez cette option uniquement pour les connexions ou paiements qui nécessitent une fenêtre pop-up.",
+    "settings.custom_filters_title": "Règles de filtrage personnalisées",
+    "settings.custom_filters_desc": "Ajoutez une règle compatible ABP/uBlock par ligne. NOVA applique les règles prises en charge par son moteur et WebKit ; les fonctions non prises en charge sont ignorées.",
+    "settings.custom_filters_hint": "Exemples : ||ads.example^ et example.com##.ad-banner. Maximum : 1 Mio / 20 000 lignes. Rechargez les onglets après l’enregistrement.",
+    "settings.save_custom_filters": "Enregistrer les règles",
+    "status.shield_custom_filters_saved": "Règles Shield personnalisées enregistrées. Rechargez les onglets si une page affiche encore l’ancien contenu."
   },
   "es": {
     "chrome.new_tab": "Nueva pestaña",
@@ -501,7 +516,12 @@
     "settings.shield_turtlecute": "Lista comunitaria adicional de dominios",
     "settings.shield_turtlecute_desc": "Lista opcional de prueba/dominios de Turtlecute. Solo se descarga al activarla; tiene condiciones CC BY-NC-SA 4.0 independientes y está destinada a uso no comercial. Reinicia NOVA después de cambiar esta opción.",
     "settings.block_popups": "Bloquear ventanas emergentes",
-    "settings.block_popups_desc": "Evita que los sitios abran automáticamente nuevas ventanas y pestañas. Desactiva esta opción solo en sitios que necesiten ventanas emergentes para iniciar sesión o pagar."
+    "settings.block_popups_desc": "Evita que los sitios abran automáticamente nuevas ventanas y pestañas. Desactiva esta opción solo en sitios que necesiten ventanas emergentes para iniciar sesión o pagar.",
+    "settings.custom_filters_title": "Reglas de filtros personalizadas",
+    "settings.custom_filters_desc": "Añade una regla compatible con ABP/uBlock por línea. NOVA aplica las reglas que admiten su motor de bloqueo y WebKit; las funciones no compatibles se ignoran.",
+    "settings.custom_filters_hint": "Ejemplos: ||ads.example^ y example.com##.ad-banner. Máximo: 1 MiB / 20.000 líneas. Recarga las pestañas después de guardar.",
+    "settings.save_custom_filters": "Guardar reglas personalizadas",
+    "status.shield_custom_filters_saved": "Reglas personalizadas de Shield guardadas. Recarga las pestañas si una página aún muestra contenido anterior."
   },
   "it": {
     "chrome.new_tab": "Nuova scheda",
@@ -627,7 +647,12 @@
     "settings.shield_turtlecute": "Lista comunitaria aggiuntiva di domini",
     "settings.shield_turtlecute_desc": "Lista opzionale di prova/domini Turtlecute. Viene scaricata solo quando è attiva; ha termini CC BY-NC-SA 4.0 separati ed è destinata a un uso non commerciale. Riavvia NOVA dopo la modifica.",
     "settings.block_popups": "Blocca finestre pop-up",
-    "settings.block_popups_desc": "Impedisce ai siti di aprire automaticamente nuove finestre e schede. Disattiva questa opzione solo per i siti che richiedono finestre pop-up per accedere o pagare."
+    "settings.block_popups_desc": "Impedisce ai siti di aprire automaticamente nuove finestre e schede. Disattiva questa opzione solo per i siti che richiedono finestre pop-up per accedere o pagare.",
+    "settings.custom_filters_title": "Regole filtro personalizzate",
+    "settings.custom_filters_desc": "Aggiungi una regola compatibile con ABP/uBlock per riga. NOVA applica le regole supportate dal motore di blocco e da WebKit; le funzioni non supportate vengono ignorate.",
+    "settings.custom_filters_hint": "Esempi: ||ads.example^ e example.com##.ad-banner. Massimo: 1 MiB / 20.000 righe. Ricarica le schede dopo il salvataggio.",
+    "settings.save_custom_filters": "Salva regole personalizzate",
+    "status.shield_custom_filters_saved": "Regole Shield personalizzate salvate. Ricarica le schede se una pagina mostra ancora contenuti precedenti."
   },
   "nl": {
     "chrome.new_tab": "Nieuw tabblad",
@@ -753,7 +778,12 @@
     "settings.shield_turtlecute": "Extra community-domeinenlijst",
     "settings.shield_turtlecute_desc": "Optionele Turtlecute-test-/domeinenlijst. Deze wordt alleen gedownload wanneer ingeschakeld; er gelden afzonderlijke CC BY-NC-SA 4.0-voorwaarden en de lijst is bedoeld voor niet-commercieel gebruik. Herstart NOVA na wijziging.",
     "settings.block_popups": "Pop-upvensters blokkeren",
-    "settings.block_popups_desc": "Voorkomt dat websites automatisch nieuwe vensters en tabbladen openen. Schakel dit alleen uit voor websites die pop-upvensters nodig hebben om in te loggen of af te rekenen."
+    "settings.block_popups_desc": "Voorkomt dat websites automatisch nieuwe vensters en tabbladen openen. Schakel dit alleen uit voor websites die pop-upvensters nodig hebben om in te loggen of af te rekenen.",
+    "settings.custom_filters_title": "Aangepaste filterregels",
+    "settings.custom_filters_desc": "Voeg per regel één ABP/uBlock-compatibele filterregel toe. NOVA past regels toe die de filterengine en WebKit ondersteunen; niet-ondersteunde functies worden genegeerd.",
+    "settings.custom_filters_hint": "Voorbeelden: ||ads.example^ en example.com##.ad-banner. Maximaal 1 MiB / 20.000 regels. Herlaad tabbladen na het opslaan.",
+    "settings.save_custom_filters": "Aangepaste regels opslaan",
+    "status.shield_custom_filters_saved": "Aangepaste Shield-regels opgeslagen. Herlaad tabbladen als een pagina nog oude inhoud toont."
   },
   "pl": {
     "chrome.new_tab": "Nowa karta",
@@ -879,7 +909,12 @@
     "settings.shield_turtlecute": "Dodatkowa społecznościowa lista domen",
     "settings.shield_turtlecute_desc": "Opcjonalna lista testowa/domen Turtlecute. Jest pobierana tylko po włączeniu; podlega odrębnym warunkom CC BY-NC-SA 4.0 i jest przeznaczona do użytku niekomercyjnego. Po zmianie uruchom NOVA ponownie.",
     "settings.block_popups": "Blokuj wyskakujące okna",
-    "settings.block_popups_desc": "Zapobiega automatycznemu otwieraniu nowych okien i kart przez witryny. Wyłącz tę opcję tylko w witrynach wymagających wyskakujących okien do logowania lub płatności."
+    "settings.block_popups_desc": "Zapobiega automatycznemu otwieraniu nowych okien i kart przez witryny. Wyłącz tę opcję tylko w witrynach wymagających wyskakujących okien do logowania lub płatności.",
+    "settings.custom_filters_title": "Własne reguły filtrowania",
+    "settings.custom_filters_desc": "Dodaj jedną regułę zgodną z ABP/uBlock w każdym wierszu. NOVA stosuje reguły obsługiwane przez silnik i WebKit; nieobsługiwane funkcje są pomijane.",
+    "settings.custom_filters_hint": "Przykłady: ||ads.example^ i example.com##.ad-banner. Maksymalnie 1 MiB / 20 000 wierszy. Po zapisaniu odśwież karty.",
+    "settings.save_custom_filters": "Zapisz własne reguły",
+    "status.shield_custom_filters_saved": "Własne reguły Shield zapisane. Odśwież karty, jeśli strona nadal pokazuje starą zawartość."
   },
   "pt": {
     "chrome.new_tab": "Novo separador",
@@ -1005,6 +1040,11 @@
     "settings.shield_turtlecute": "Lista comunitária adicional de domínios",
     "settings.shield_turtlecute_desc": "Lista opcional de teste/domínios Turtlecute. Só é transferida quando ativada; tem termos CC BY-NC-SA 4.0 próprios e destina-se a uso não comercial. Reinicie o NOVA depois de alterar esta opção.",
     "settings.block_popups": "Bloquear janelas pop-up",
-    "settings.block_popups_desc": "Impede que os sites abram automaticamente novas janelas e separadores. Desativa esta opção apenas nos sites que precisam de janelas pop-up para iniciar sessão ou efetuar pagamentos."
+    "settings.block_popups_desc": "Impede que os sites abram automaticamente novas janelas e separadores. Desativa esta opção apenas nos sites que precisam de janelas pop-up para iniciar sessão ou efetuar pagamentos.",
+    "settings.custom_filters_title": "Regras de filtro personalizadas",
+    "settings.custom_filters_desc": "Adicione uma regra compatível com ABP/uBlock por linha. O NOVA aplica regras suportadas pelo motor de bloqueio e pelo WebKit; funcionalidades não suportadas são ignoradas.",
+    "settings.custom_filters_hint": "Exemplos: ||ads.example^ e example.com##.ad-banner. Máximo: 1 MiB / 20.000 linhas. Atualize os separadores depois de guardar.",
+    "settings.save_custom_filters": "Guardar regras personalizadas",
+    "status.shield_custom_filters_saved": "Regras Shield personalizadas guardadas. Atualize os separadores se uma página ainda mostrar conteúdo antigo."
   }
 }
