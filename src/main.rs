@@ -867,7 +867,12 @@ fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
       if (pendingNodes.size && !scanTimer) scanTimer = setTimeout(flushPendingScans, 50);
     }});
     observer.observe(document, {{subtree:true, childList:true, attributes:true, attributeFilter:['src','href']}});
-    state.scan(document);
+    const initialResourceScan = () => state.scan(document);
+    if (typeof window.requestIdleCallback === 'function') {{
+      window.requestIdleCallback(initialResourceScan, {{timeout:1200}});
+    }} else {{
+      setTimeout(initialResourceScan, 80);
+    }}
   }}
   // Ask the native adblock-rust engine for URL-specific and generic cosmetic
   // selectors. Generic class/id discovery is incremental and bounded to avoid
