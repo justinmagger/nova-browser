@@ -751,7 +751,6 @@ fn adblock_domains_for_mode(mode: &str) -> Vec<&'static str> {
 fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
     let config = json!({
         "enabled": prefs.adblock_enabled,
-        "cosmeticEnabled": prefs.adblock_enabled,
         "blockPopups": prefs.block_popups,
         "domains": adblock_domains_for_mode(&prefs.adblock_mode),
         "allowlist": prefs.adblock_allowlist.lines().map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>(),
@@ -763,180 +762,103 @@ fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
         r#"
 (() => {{
   const incoming = {config_json};
-  // Keep the native new-window handler as the primary guard. Preserve the
-  // original function so changing the popup preference takes effect live.
+  const key = '__NOVA_SHIELD_STATE__';
+  const state = window[key] || {{}};
+  state.config = incoming;
+  state.hostMatches = (host, domain) => host === domain || host.endsWith('.' + domain);
+  state.pageIsAllowed = () => {{
+    const host = (location.hostname || '').toLowerCase();
+    return state.config.allowlist.some(domain => state.hostMatches(host, domain));
+  }};
+  state.shouldBlock = rawUrl => {{
+    if (!state.config.enabled || state.pageIsAllowed() || !rawUrl) return false;
+    try {{
+      const url = new URL(String(rawUrl), location.href);
+      if (!['http:','https:'].includes(url.protocol)) return false;
+      const host = url.hostname.toLowerCase();
+      const page = (location.hostname || '').toLowerCase();
+      if (!host || !page || host === page || host.endsWith('.' + page) || page.endsWith('.' + host)) return false;
+      return state.config.domains.some(domain => state.hostMatches(host, domain));
+    }} catch (_) {{ return false; }}
+  }};
+  if (!window[key]) Object.defineProperty(window, key, {{ value: state, configurable: false }});
+
+  // Keep the popup setting live without adding a DOM observer to every page.
   if (typeof window.open === 'function') {{
     if (!window.__NOVA_ORIGINAL_OPEN__) {{
       Object.defineProperty(window, '__NOVA_ORIGINAL_OPEN__', {{
         value: window.open.bind(window), configurable: false
       }});
     }}
-    window.open = incoming.blockPopups
-      ? function() {{ return null; }}
-      : window.__NOVA_ORIGINAL_OPEN__;
+    window.open = incoming.blockPopups ? function() {{ return null; }} : window.__NOVA_ORIGINAL_OPEN__;
   }}
-  const novaStartYoutubeHelper = () => {{
-    const host = (location.hostname || '').toLowerCase();
-    const allowed = incoming.allowlist.some(domain => host === domain || host.endsWith('.' + domain));
-    if (!incoming.enabled || allowed || !/(^|\.)youtube\.com$/i.test(host) || window.__NOVA_YOUTUBE_SKIP_TIMER__) return;
-    let wasAd = false;
-    let originalRate = 1;
-    const trySkipAd = () => {{
-      const player = document.querySelector('.html5-video-player');
-      if (!player) return;
-      const video = player.querySelector('video');
-      const skip = player.querySelector('.ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern');
-      if (skip && !skip.disabled && skip.getAttribute('aria-disabled') !== 'true') skip.click();
-      const adShowing = player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting');
-      if (video && adShowing && !wasAd) {{
-        originalRate = video.playbackRate || 1;
-        wasAd = true;
-        try {{ video.playbackRate = 8; }} catch (_) {{}}
-      }} else if (video && !adShowing && wasAd) {{
-        try {{ video.playbackRate = originalRate; }} catch (_) {{}}
-        wasAd = false;
-      }}
-      player.querySelectorAll('.ytp-ad-overlay-close-button').forEach(button => button.click());
+
+  // Native WebKit rules do almost all blocking. These wrappers are a small
+  // fallback for the host-only rules that WebKit could not compile.
+  if (typeof window.fetch === 'function' && !state.fetchWrapped) {{
+    const nativeFetch = window.fetch.bind(window);
+    window.fetch = function(input, init) {{
+      const url = typeof input === 'string' || input instanceof URL ? input : (input && input.url);
+      if (state.shouldBlock(url)) return Promise.reject(new TypeError('Blocked by NOVA Shield'));
+      return nativeFetch(input, init);
     }};
-    window.__NOVA_YOUTUBE_SKIP_TIMER__ = setInterval(trySkipAd, 800);
-  }};
-  const key = '__NOVA_SHIELD_STATE__';
-  const previous = window[key];
-  if (previous) {{
-    previous.config = incoming;
-    const currentHost = (location.hostname || '').toLowerCase();
-    const isAllowed = incoming.allowlist.some(domain => currentHost === domain || currentHost.endsWith('.' + domain));
-    if ((!incoming.enabled || isAllowed) && window.__NOVA_YOUTUBE_SKIP_TIMER__) {{
-      clearInterval(window.__NOVA_YOUTUBE_SKIP_TIMER__);
-      window.__NOVA_YOUTUBE_SKIP_TIMER__ = null;
-    }} else {{
-      novaStartYoutubeHelper();
-    }}
-    try {{ previous.scan(document); if (previous.requestCosmetics) previous.requestCosmetics(); }} catch (_) {{}}
-    return;
+    state.fetchWrapped = true;
   }}
-  const state = {{
-    config: incoming,
-    hostMatches(host, domain) {{ return host === domain || host.endsWith('.' + domain); }},
-    pageIsAllowed() {{ const host = (location.hostname || '').toLowerCase(); return this.config.allowlist.some(domain => this.hostMatches(host, domain)); }},
-    shouldBlock(rawUrl) {{
-      if (!this.config.enabled || this.pageIsAllowed() || !rawUrl) return false;
-      try {{ const url = new URL(String(rawUrl), location.href); if (!['http:','https:'].includes(url.protocol)) return false;
-        const host = url.hostname.toLowerCase(), page = (location.hostname || '').toLowerCase();
-        if (!host || !page || host === page || host.endsWith('.' + page) || page.endsWith('.' + host)) return false;
-        return this.config.domains.some(domain => this.hostMatches(host, domain));
-      }} catch (_) {{ return false; }}
-    }},
-    inspect(element) {{ if (!(element instanceof Element) || !this.config.enabled) return; const tag=element.tagName; const attr=tag==='LINK'?'href':'src'; if (!['SCRIPT','IFRAME','IMG','SOURCE','VIDEO','AUDIO','LINK'].includes(tag)) return; const val=element.getAttribute(attr); if (val && this.shouldBlock(val)) element.remove(); }},
-    scan(root) {{ if (!this.config.enabled || !root) return; if (root instanceof Element) this.inspect(root); if (root.querySelectorAll) root.querySelectorAll('script[src],iframe[src],img[src],source[src],video[src],audio[src],link[href]').forEach(el=>this.inspect(el)); }},
-    requestCosmetics() {{
-      if (!this.config.enabled || !this.config.cosmeticEnabled || this.pageIsAllowed() || !['http:','https:'].includes(location.protocol)) {{
-        const style=document.getElementById('__nova_shield_cosmetic_rules__');
-        if(style) style.remove();
+  if (window.XMLHttpRequest && !state.xhrWrapped) {{
+    const originalOpen = XMLHttpRequest.prototype.open;
+    const originalSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function(method, url, ...rest) {{
+      this.__novaShieldUrl = url;
+      return originalOpen.call(this, method, url, ...rest);
+    }};
+    XMLHttpRequest.prototype.send = function(...args) {{
+      if (state.shouldBlock(this.__novaShieldUrl)) {{
+        try {{ this.abort(); }} catch (_) {{}}
         return;
       }}
-      try {{ window.ipc.postMessage(JSON.stringify({{action:'nova-cosmetic-resources',url:location.href}})); }} catch (_) {{}}
-    }}
-  }};
-  window.__NOVA_SHIELD_APPLY_COSMETIC__ = function(selectors, replace=false) {{
-    if (!Array.isArray(selectors)) return;
-    const apply = () => {{
-      if (!document.documentElement) {{ setTimeout(apply, 25); return; }}
-      let style = document.getElementById('__nova_shield_cosmetic_rules__');
-      if (!style && selectors.length) {{ style = document.createElement('style'); style.id='__nova_shield_cosmetic_rules__'; (document.head || document.documentElement).appendChild(style); }}
-      if (!style) return;
-      const current = new Set(replace ? [] : (style.textContent || '').split('\n').filter(Boolean));
-      for (const selector of selectors) {{ if (typeof selector === 'string' && selector.length > 0 && selector.length < 2048) current.add(selector + ' {{ display:none !important; }}'); }}
-      if (current.size) style.textContent = Array.from(current).join('\n'); else style.remove();
+      return originalSend.apply(this, args);
     }};
-    apply();
-  }};
-  Object.defineProperty(window,key,{{value:state,configurable:false}});
-  // Start the helper on first injection and clean it up on navigation.
-  novaStartYoutubeHelper();
-  window.addEventListener('pagehide', () => {{
-    if (window.__NOVA_YOUTUBE_SKIP_TIMER__) clearInterval(window.__NOVA_YOUTUBE_SKIP_TIMER__);
-    window.__NOVA_YOUTUBE_SKIP_TIMER__ = null;
-  }}, {{once:true}});
-  if (typeof window.fetch==='function') {{ const native=window.fetch.bind(window); window.fetch=function(input,init) {{ const url=typeof input==='string'||input instanceof URL?input:(input&&input.url); if(state.shouldBlock(url))return Promise.reject(new TypeError('Blocked by NOVA Shield')); return native(input,init); }}; }}
-  if (window.XMLHttpRequest) {{ const open=XMLHttpRequest.prototype.open,send=XMLHttpRequest.prototype.send; XMLHttpRequest.prototype.open=function(method,url,...rest){{this.__novaShieldUrl=url;return open.call(this,method,url,...rest);}}; XMLHttpRequest.prototype.send=function(...args){{if(state.shouldBlock(this.__novaShieldUrl)){{try{{this.abort();}}catch(_){{}}return;}}return send.apply(this,args);}}; }}
-  if (navigator.sendBeacon) {{ const beacon=navigator.sendBeacon.bind(navigator); try{{navigator.sendBeacon=(url,data)=>state.shouldBlock(url)?false:beacon(url,data);}}catch(_){{}} }}
-  if (window.WebSocket) {{ const Native=window.WebSocket; try{{window.WebSocket=new Proxy(Native,{{construct(target,args,newTarget){{if(state.shouldBlock(args[0]))throw new DOMException('Blocked by NOVA Shield','SecurityError');return Reflect.construct(target,args,newTarget);}}}});}}catch(_){{}} }}
-  if (window.EventSource) {{ const Native=window.EventSource; try{{window.EventSource=new Proxy(Native,{{construct(target,args,newTarget){{if(state.shouldBlock(args[0]))throw new DOMException('Blocked by NOVA Shield','SecurityError');return Reflect.construct(target,args,newTarget);}}}});}}catch(_){{}} }}
-  if (window.MutationObserver && document) {{
-    // Batch dynamic DOM scans instead of recursively walking every inserted
-    // subtree inside each mutation callback. Native request filtering remains
-    // the immediate layer; this bounded scan is only a fallback.
-    const pendingNodes = new Set();
-    let scanTimer = 0;
-    const flushPendingScans = () => {{
-      scanTimer = 0;
-      let processed = 0;
-      for (const node of pendingNodes) {{
-        pendingNodes.delete(node);
-        state.scan(node);
-        processed += 1;
-        if (processed >= 80) break;
-      }}
-      if (pendingNodes.size && !scanTimer) scanTimer = setTimeout(flushPendingScans, 60);
-    }};
-    const observer = new MutationObserver(records => {{
-      for (const record of records) {{
-        if (record.type === 'attributes') state.inspect(record.target);
-        for (const node of record.addedNodes || []) {{
-          if (pendingNodes.size < 500) pendingNodes.add(node);
-        }}
-      }}
-      if (pendingNodes.size && !scanTimer) scanTimer = setTimeout(flushPendingScans, 50);
-    }});
-    observer.observe(document, {{subtree:true, childList:true, attributes:true, attributeFilter:['src','href']}});
-    const initialResourceScan = () => state.scan(document);
-    if (typeof window.requestIdleCallback === 'function') {{
-      window.requestIdleCallback(initialResourceScan, {{timeout:1200}});
-    }} else {{
-      setTimeout(initialResourceScan, 80);
-    }}
+    state.xhrWrapped = true;
   }}
-  // Ask the native adblock-rust engine for URL-specific and generic cosmetic
-  // selectors. Generic class/id discovery is incremental and bounded to avoid
-  // flooding the native IPC bridge on pages with very large DOM trees.
-  const isTopFrame = (()=>{{try{{return window.top===window;}}catch(_){{return false;}}}})();
-  if (isTopFrame && incoming.enabled && incoming.cosmeticEnabled && !state.pageIsAllowed() && window.ipc) {{
-    const sentClasses=new Set(), sentIds=new Set(), pendingClasses=new Set(), pendingIds=new Set();
-    let flushTimer=0;
-    const addElement=(element)=>{{
-      if (!(element instanceof Element)) return;
-      for (const name of element.classList||[]) {{ if(name.length<100 && !sentClasses.has(name) && pendingClasses.size<5000) pendingClasses.add(name); }}
-      if(element.id && element.id.length<120 && !sentIds.has(element.id) && pendingIds.size<5000) pendingIds.add(element.id);
-    }};
-    const flush=()=>{{
-      flushTimer=0;
-      if(!state.config.enabled || !state.config.cosmeticEnabled || state.pageIsAllowed()) {{ pendingClasses.clear(); pendingIds.clear(); return; }}
-      const classes=Array.from(pendingClasses).slice(0,400), ids=Array.from(pendingIds).slice(0,400);
-      classes.forEach(value=>{{pendingClasses.delete(value);sentClasses.add(value);}});
-      ids.forEach(value=>{{pendingIds.delete(value);sentIds.add(value);}});
-      if(classes.length||ids.length){{try{{window.ipc.postMessage(JSON.stringify({{action:'nova-cosmetic-generic',url:location.href,classes,ids}}));}}catch(_){{}}}}
-      if(pendingClasses.size||pendingIds.size) schedule();
-    }};
-    const schedule=()=>{{if(!flushTimer)flushTimer=setTimeout(flush,180);}};
-    try{{window.ipc.postMessage(JSON.stringify({{action:'nova-cosmetic-resources',url:location.href}}));}}catch(_){{}}
-    const scanInitial=()=>{{
-      const nodes=document.querySelectorAll('body *');
-      for(let i=0;i<Math.min(nodes.length,3500);i++) addElement(nodes[i]);
-      schedule();
-    }};
-    if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',scanInitial,{{once:true}}); else scanInitial();
-    const cosmeticObserver=new MutationObserver(records=>{{
-      for(const record of records){{
-        if(record.type==='attributes') addElement(record.target);
-        for(const node of record.addedNodes||[]){{
-          if(node instanceof Element){{addElement(node);const descendants=node.querySelectorAll?node.querySelectorAll('*'):[];for(let i=0;i<Math.min(descendants.length,120);i++)addElement(descendants[i]);}}
-        }}
-      }}
-      schedule();
-    }});
-    cosmeticObserver.observe(document,{{subtree:true,childList:true,attributes:true,attributeFilter:['class','id']}});
+  if (navigator.sendBeacon && !state.beaconWrapped) {{
+    const nativeBeacon = navigator.sendBeacon.bind(navigator);
+    try {{
+      navigator.sendBeacon = (url, data) => state.shouldBlock(url) ? false : nativeBeacon(url, data);
+      state.beaconWrapped = true;
+    }} catch (_) {{}}
   }}
+
+  // The YouTube helper runs only on YouTube. Ordinary pages get no timer,
+  // MutationObserver, recursive selector scan or generic class/id IPC traffic.
+  const youtube = /(^|\.)youtube\.com$/i.test((location.hostname || '').toLowerCase());
+  if (!incoming.enabled || state.pageIsAllowed() || !youtube) {{
+    if (window.__NOVA_YOUTUBE_SKIP_TIMER__) {{
+      clearInterval(window.__NOVA_YOUTUBE_SKIP_TIMER__);
+      window.__NOVA_YOUTUBE_SKIP_TIMER__ = null;
+    }}
+    return;
+  }}
+  if (window.__NOVA_YOUTUBE_SKIP_TIMER__) return;
+  let wasAd = false;
+  let originalRate = 1;
+  const trySkipAd = () => {{
+    const player = document.querySelector('.html5-video-player');
+    if (!player) return;
+    const video = player.querySelector('video');
+    const skip = player.querySelector('.ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern');
+    if (skip && !skip.disabled && skip.getAttribute('aria-disabled') !== 'true') skip.click();
+    const adShowing = player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting');
+    if (video && adShowing && !wasAd) {{
+      originalRate = video.playbackRate || 1;
+      wasAd = true;
+      try {{ video.playbackRate = 8; }} catch (_) {{}}
+    }} else if (video && !adShowing && wasAd) {{
+      try {{ video.playbackRate = originalRate; }} catch (_) {{}}
+      wasAd = false;
+    }}
+    player.querySelectorAll('.ytp-ad-overlay-close-button').forEach(button => button.click());
+  }};
+  window.__NOVA_YOUTUBE_SKIP_TIMER__ = setInterval(trySkipAd, 800);
 }})();
 "#
     )
@@ -977,6 +899,10 @@ const FILTER_LISTS: &[(&str, &str)] = &[
     (
         "ublock-unbreak",
         "https://ublockorigin.github.io/uAssets/filters/unbreak.min.txt",
+    ),
+    (
+        "hagezi-pro-mini",
+        "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt",
     ),
     (
         "ublock-badware",
@@ -1209,6 +1135,9 @@ fn selected_filter_lists(prefs: &BrowserPrefs) -> Vec<&'static str> {
         "ublock-unbreak",
         "peter-lowe",
     ];
+    if prefs.adblock_mode == "strict" {
+        selected.push("hagezi-pro-mini");
+    }
     if prefs.adblock_malware {
         selected.extend(["urlhaus", "ublock-badware", "ublock-resource-abuse"]);
     }
@@ -1665,7 +1594,7 @@ fn page_ipc_action_allowed(raw_page_url: &str, action: &str) -> bool {
     let is_home_page = raw_page_url == HOME_URL;
     let is_library_page = raw_page_url == "nova://library";
     match action {
-        "nova-cosmetic-resources" | "nova-cosmetic-generic" => is_web_page,
+        "nova-cosmetic-resources" => is_web_page,
         "search" | "search-suggestions" => is_internal_search_page,
         "home-ready" | "home-action" | "activate-tab" => is_home_page,
         "library-ready" | "library-action" => is_library_page,
@@ -1705,39 +1634,10 @@ fn apply_page_cosmetics(view: &Rc<WebView>, shield: &SharedShield, raw_url: &str
         resources
             .hide_selectors
             .into_iter()
-            .take(5_000)
+            .take(1_500)
             .collect::<Vec<_>>()
     };
     apply_cosmetic_selectors(view, &selectors, true);
-}
-
-fn apply_generic_cosmetics(
-    view: &Rc<WebView>,
-    shield: &SharedShield,
-    raw_url: &str,
-    classes: &[String],
-    ids: &[String],
-) {
-    if !valid_cosmetic_page_url(raw_url) || (classes.is_empty() && ids.is_empty()) {
-        return;
-    }
-    let selectors = {
-        let runtime = shield.borrow();
-        let Some(engine) = runtime.cosmetic_engine.as_ref() else {
-            return;
-        };
-        let resources = engine.url_cosmetic_resources(raw_url);
-        if resources.generichide {
-            Vec::new()
-        } else {
-            engine
-                .hidden_class_id_selectors(classes, ids, &resources.exceptions)
-                .into_iter()
-                .take(2_000)
-                .collect::<Vec<_>>()
-        }
-    };
-    apply_cosmetic_selectors(view, &selectors, false);
 }
 
 fn apply_adblock_to_new_view(view: &Rc<WebView>, prefs: &BrowserPrefs, shield: &SharedShield) {
@@ -1992,7 +1892,11 @@ fn sync_bookmark_state(
 ) {
     let current_url = {
         let current = tabs.borrow();
-        current.iter().find(|tab| tab.id == active.get()).map(|tab| tab.url.clone())
+        current.iter().find(|tab| tab.id == active.get()).map(|tab| {
+            tab.view.url().ok()
+                .filter(|url| is_http_url(url))
+                .unwrap_or_else(|| tab.url.clone())
+        })
     }.unwrap_or_default();
     let saved = library.lock().map(|data| data.is_bookmarked(&current_url)).unwrap_or(false);
     let payload = json!({"saved": saved});
@@ -2740,6 +2644,7 @@ fn make_page_view(
     let prefs_for_load = Rc::clone(prefs);
     let library_for_load = Arc::clone(library);
     let permission_origin_for_navigation = Arc::clone(&page_origin);
+    let page_origin_for_load = Arc::clone(&page_origin);
     let library_for_navigation = Arc::clone(library);
 
     let page_prefs = { prefs.borrow().clone() };
@@ -2761,6 +2666,7 @@ fn make_page_view(
                     .map(|value| value.clone())
                     .unwrap_or_default();
                 if origin.is_empty() {
+                    warn!("NOVA permission request {kind:?} arrived without a committed HTTP(S) origin; denied");
                     return PermissionResponse::Deny;
                 }
                 let kind_key = format!("{kind:?}");
@@ -2793,14 +2699,26 @@ fn make_page_view(
                 let message = format!("{origin} möchte auf {label} zugreifen.");
                 // Wry dispatches WebKitGTK permission requests from the GTK
                 // main loop. A native modal dialog keeps the decision local.
+                let parent = gtk::Window::list_toplevels()
+                    .into_iter()
+                    .filter_map(|widget| widget.downcast::<gtk::Window>().ok())
+                    .find(|window| window.is_active())
+                    .or_else(|| {
+                        gtk::Window::list_toplevels()
+                            .into_iter()
+                            .filter_map(|widget| widget.downcast::<gtk::Window>().ok())
+                            .find(|window| window.is_visible())
+                    });
                 let dialog = gtk::MessageDialog::new(
-                    None::<&gtk::Window>,
+                    parent.as_ref(),
                     gtk::DialogFlags::MODAL,
                     gtk::MessageType::Question,
                     gtk::ButtonsType::None,
                     &message,
                 );
                 dialog.set_title("NOVA · Website-Berechtigung");
+                dialog.set_modal(true);
+                dialog.set_default_response(gtk::ResponseType::Reject);
                 dialog.add_button("Einmal blockieren", gtk::ResponseType::Reject);
                 dialog.add_button("Immer blockieren", gtk::ResponseType::No);
                 dialog.add_button("Einmal erlauben", gtk::ResponseType::Accept);
@@ -2836,47 +2754,58 @@ fn make_page_view(
                 }
             }
         })
-        .with_download_started_handler({
-            let download_library = Arc::clone(library);
-            let download_tabs = Rc::clone(tabs);
-            move |url, path| {
-                match download_destination(&url, path) {
-                    Ok(destination) => {
-                        info!("NOVA download started: {} -> {}", url, destination.display());
-                        *path = destination.clone();
-                        if let Ok(mut data) = download_library.lock() {
-                            data.record_download_started(&url, &destination.to_string_lossy());
+        ;
+    let builder = if id == 1 {
+        builder
+            .with_download_started_handler({
+                let download_library = Arc::clone(library);
+                let download_tabs = Rc::clone(tabs);
+                move |url, path| {
+                    match download_destination(&url, path) {
+                        Ok(destination) if destination.is_absolute() => {
+                            info!("NOVA download started: {} -> {}", url, destination.display());
+                            *path = destination.clone();
+                            if let Ok(mut data) = download_library.lock() {
+                                data.record_download_started(&url, &destination.to_string_lossy());
+                            }
+                            sync_library_pages(&download_tabs, &download_library);
+                            true
                         }
-                        sync_library_pages(&download_tabs, &download_library);
-                        true
-                    }
-                    Err(error) => {
-                        warn!("NOVA download rejected: {error}");
-                        false
+                        Ok(destination) => {
+                            warn!("NOVA download rejected non-absolute destination: {}", destination.display());
+                            false
+                        }
+                        Err(error) => {
+                            warn!("NOVA download rejected: {error}");
+                            false
+                        }
                     }
                 }
-            }
-        })
-        .with_download_completed_handler({
-            let download_library = Arc::clone(library);
-            let download_tabs = Rc::clone(tabs);
-            move |url, path, success| {
-                let path_text = path.as_ref().map(|value| value.to_string_lossy().to_string());
-                if let Ok(mut data) = download_library.lock() {
-                    data.record_download_finished(&url, path_text.as_deref(), success);
-                }
-                sync_library_pages(&download_tabs, &download_library);
-                if success {
-                    if let Some(path) = path {
-                        info!("NOVA download completed: {} -> {}", url, path.display());
+            })
+            .with_download_completed_handler({
+                let download_library = Arc::clone(library);
+                let download_tabs = Rc::clone(tabs);
+                move |url, path, success| {
+                    let path_text = path.as_ref().map(|value| value.to_string_lossy().to_string());
+                    if let Ok(mut data) = download_library.lock() {
+                        data.record_download_finished(&url, path_text.as_deref(), success);
+                    }
+                    sync_library_pages(&download_tabs, &download_library);
+                    if success {
+                        if let Some(path) = path {
+                            info!("NOVA download completed: {} -> {}", url, path.display());
+                        } else {
+                            info!("NOVA download completed: {url}");
+                        }
                     } else {
-                        info!("NOVA download completed: {url}");
+                        warn!("NOVA download failed: {url}");
                     }
-                } else {
-                    warn!("NOVA download failed: {url}");
                 }
-            }
-        })
+            })
+    } else {
+        builder
+    };
+    let builder = builder
         .with_navigation_handler(move |url| {
             let parsed = Url::parse(&url);
             let allowed = parsed
@@ -2956,6 +2885,15 @@ fn make_page_view(
             }
         })
         .with_on_page_load_handler(move |event, url| {
+            if matches!(event, wry::PageLoadEvent::Started) {
+                if let Ok(parsed) = Url::parse(&url) {
+                    if matches!(parsed.scheme(), "http" | "https") {
+                        if let Ok(mut origin) = page_origin_for_load.lock() {
+                            *origin = parsed.origin().ascii_serialization();
+                        }
+                    }
+                }
+            }
             if matches!(event, wry::PageLoadEvent::Finished) {
                 let visit = {
                     let current = tabs_for_load.borrow();
@@ -3227,26 +3165,6 @@ fn make_page_view(
                             };
                             if !allowed {
                                 apply_page_cosmetics(&view, &shield_for_page_ipc, &url);
-                            }
-                        }
-                    }
-                    "nova-cosmetic-generic" => {
-                        let read_values = |key: &str| -> Vec<String> {
-                            message.get(key).and_then(Value::as_array).map(|values| {
-                                values.iter().take(400).filter_map(Value::as_str)
-                                    .filter(|value| !value.is_empty() && value.len() <= 120)
-                                    .map(str::to_string).collect()
-                            }).unwrap_or_default()
-                        };
-                        let classes = read_values("classes");
-                        let ids = read_values("ids");
-                        if let Some((view, url)) = page_view_and_url_for_id(&tabs_for_page_ipc, id) {
-                            let allowed = {
-                                let current = prefs_for_page_ipc.borrow();
-                                !current.adblock_enabled || is_url_allowlisted(&url, &current.adblock_allowlist)
-                            };
-                            if !allowed {
-                                apply_generic_cosmetics(&view, &shield_for_page_ipc, &url, &classes, &ids);
                             }
                         }
                     }
@@ -3960,23 +3878,43 @@ fn main() -> wry::Result<()> {
                 "bookmark-current" => {
                     let current = {
                         let current_tabs = tabs_for_ipc.borrow();
-                        current_tabs.iter().find(|tab| tab.id == active_for_ipc.get())
-                            .map(|tab| (tab.url.clone(), tab.title.clone()))
+                        current_tabs.iter().find(|tab| tab.id == active_for_ipc.get()).map(|tab| {
+                            let live_url = tab.view.url().ok()
+                                .filter(|url| is_http_url(url))
+                                .unwrap_or_else(|| tab.url.clone());
+                            let live_title = tab.view.webview().title()
+                                .map(|title| title.to_string())
+                                .filter(|title| !title.trim().is_empty())
+                                .unwrap_or_else(|| tab.title.clone());
+                            (live_url, live_title)
+                        })
                     };
                     if let Some((url, title)) = current {
                         if is_http_url(&url) {
-                            if let Ok(mut data) = library_for_ipc.lock() {
-                                if data.is_bookmarked(&url) {
+                            let was_saved = library_for_ipc.lock()
+                                .map(|data| data.is_bookmarked(&url))
+                                .unwrap_or(false);
+                            let success = if let Ok(mut data) = library_for_ipc.lock() {
+                                if was_saved {
                                     data.remove_bookmark(&url);
-                                    set_status("Lesezeichen entfernt", &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc);
+                                    true
                                 } else {
-                                    data.add_bookmark(&url, &title, None);
-                                    set_status("Lesezeichen gespeichert", &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc);
+                                    data.add_bookmark(&url, &title, None)
                                 }
+                            } else {
+                                false
+                            };
+                            if success {
+                                let message = if was_saved { "Lesezeichen entfernt" } else { "Lesezeichen gespeichert" };
+                                set_status(message, &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc);
+                            } else {
+                                set_status("Lesezeichen konnten nicht gespeichert werden", &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc);
                             }
                             sync_bookmark_bar(&chrome_for_ipc, &library_for_ipc);
                             sync_library_pages(&tabs_for_ipc, &library_for_ipc);
                             sync_home_pages(&tabs_for_ipc, &library_for_ipc);
+                        } else {
+                            set_status("Diese interne Seite kann nicht als Lesezeichen gespeichert werden", &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc);
                         }
                     }
                 }
@@ -4698,6 +4636,8 @@ mod tests {
         assert!(script.contains("\"blockPopups\":true"));
         assert!(script.contains("youtube\\.com"));
         assert!(script.contains("trySkipAd"));
+        assert!(!script.contains("MutationObserver"));
+        assert!(!script.contains("querySelectorAll('body *')"));
     }
 
     #[test]
@@ -4976,13 +4916,23 @@ mod tests {
     }
 
     #[test]
-    fn strict_mode_enables_annoyance_and_cookie_lists() {
+    fn strict_mode_enables_annoyance_cookie_and_hagezi_lists() {
         let mut prefs = super::BrowserPrefs::default();
         prefs.adblock_mode = "strict".to_string();
         let lists = super::selected_filter_lists(&prefs);
         assert!(lists.contains(&"fanboy-annoyance"));
         assert!(lists.contains(&"easylist-cookie"));
         assert!(lists.contains(&"ublock-annoyances"));
+        assert!(lists.contains(&"hagezi-pro-mini"));
+        assert!(
+            super::FILTER_LISTS.iter().any(|(name, url)| *name == "hagezi-pro-mini"
+                && *url == "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt")
+        );
+    }
+
+    #[test]
+    fn balanced_mode_does_not_enable_the_large_strict_only_hagezi_list() {
+        assert!(!super::selected_filter_lists(&super::BrowserPrefs::default()).contains(&"hagezi-pro-mini"));
     }
 
     #[test]

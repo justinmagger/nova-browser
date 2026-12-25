@@ -20,6 +20,7 @@ Core subscriptions:
 - [uBlock filters – Privacy](https://ublockorigin.github.io/uAssets/filters/privacy.min.txt) — tracking and telemetry rules.
 - [uBlock filters – Unbreak](https://ublockorigin.github.io/uAssets/filters/unbreak.min.txt) — compatibility exceptions.
 - [Peter Lowe's Ad and tracking server list](https://pgl.yoyo.org/adservers/) — host-based ad and tracker blocking.
+- [HaGeZi Multi Pro Mini](https://github.com/hagezi/dns-blocklists) — additional ad, tracker and threat-domain coverage in Strict mode only; downloaded at runtime from the project's Adblock-format feed and subject to its separate GPL-3.0 license.
 
 Optional subscriptions (enabled with Strict mode or the annoyance toggle as appropriate):
 
@@ -43,7 +44,7 @@ Settings include a global on/off switch, Balanced and Strict modes, optional ann
 
 `adblock-rust` is the Rust engine used by Brave and supports network rules, cosmetic filters and uBlock Origin syntax extensions. However, NOVA combines EasyList-family and uBlock Origin subscriptions using Brave's `adblock-rust`, then exports the rules that WebKit's native content-blocking format can represent. Advanced redirects, CSP, parameter-removal rules, many full-regex rules, procedural cosmetic rules and `+js` scriptlets cannot all be represented and are omitted. WebKit's content-blocker does not provide the full dynamic filtering/scriptlet system of uBlock Origin or Brave Shields. YouTube ads can still appear when delivery changes or ads are served through first-party/player paths. NOVA also attempts to click available skip controls, close ad overlays and temporarily accelerate ad segments, but this best-effort helper can break when YouTube changes its player and is not a guarantee of permanent ad removal.
 
-The active rule statistics in Settings show compiled native rules and converted source rules, not a count of individual blocked network requests. Cosmetic rules are computed per URL; dynamic generic class/id selectors are queried incrementally from the page DOM with bounded batches.
+The active rule statistics in Settings show compiled native rules and converted source rules, not a count of individual blocked network requests. Cosmetic rules are computed per URL. NOVA deliberately avoids page-wide generic class/id discovery and MutationObserver-based resource rescans on every page because those add JavaScript work to normal sites and browser benchmarks.
 
 ## Third-party filter-list notices
 

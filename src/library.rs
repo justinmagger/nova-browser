@@ -637,6 +637,18 @@ mod tests {
     }
 
     #[test]
+    fn bookmarks_can_be_added_toggled_and_removed() {
+        let mut data = BrowserLibrary::default();
+        assert!(data.add_bookmark("https://example.com/", "Example", None));
+        assert!(data.is_bookmarked("https://example.com/"));
+        assert!(data.add_bookmark("https://example.com/", "Updated title", None));
+        assert_eq!(data.bookmarks.len(), 1);
+        assert_eq!(data.bookmarks[0].title, "Updated title");
+        data.remove_bookmark("https://example.com/");
+        assert!(!data.is_bookmarked("https://example.com/"));
+    }
+
+    #[test]
     fn default_library_has_a_safe_start_session() {
         let data = BrowserLibrary::default();
         assert_eq!(data.session_tabs.len(), 1);

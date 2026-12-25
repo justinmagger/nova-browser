@@ -2,6 +2,12 @@
 
 ## 0.5.0 (unreleased)
 
+- Fixed tab-scoped download handling for the shared WebKit context: callbacks are registered once, preventing multiple tabs from competing to select the same download destination.
+- Improved permission prompts with the committed page origin and a modal dialog attached to the NOVA window.
+- Improved bookmark toggling by reading the live WebKit URL/title rather than relying only on cached tab metadata; failures are now reported in the status bar.
+- Removed page-wide MutationObserver scans and generic class/id harvesting from NOVA Shield's normal-page JavaScript path; retained native WebKit network rules, URL-specific cosmetic filters, and the YouTube-only helper to reduce browser benchmark overhead.
+- Added HaGeZi Multi Pro Mini to Strict mode for broader network/domain coverage; its GPL-3.0 list remains a runtime download with separate upstream terms.
+
 - Added an atomic local browser library for bookmarks, folders, history, search history, downloads, closed tabs, permissions and session state.
 - Added a dedicated library page with bookmark folder filtering, bookmark organization, history/download cleanup, file reveal/open, download retry and permission management.
 - Added toolbar controls for bookmarking, library/history/download access and site-level NOVA Shield exceptions.
