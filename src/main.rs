@@ -2359,17 +2359,29 @@ fn make_page_view(
             }
         })
         .with_navigation_handler(move |url| {
-            let allowed = Url::parse(&url)
+            let parsed = Url::parse(&url);
+            let allowed = parsed
+                .as_ref()
                 .map(|parsed| matches!(parsed.scheme(), "http" | "https" | "about"))
                 .unwrap_or(false);
 
             if allowed {
-                if let Some(tab) = tabs_for_navigation
-                    .borrow_mut()
-                    .iter_mut()
-                    .find(|tab| tab.id == id)
+                // load_html() uses about:blank internally. Do not let that
+                // implementation URL overwrite NOVA's virtual nova://start
+                // marker: the page IPC handler uses it to authorize the
+                // built-in start-page search while rejecting website IPC.
+                if parsed
+                    .as_ref()
+                    .map(|parsed| matches!(parsed.scheme(), "http" | "https"))
+                    .unwrap_or(false)
                 {
-                    tab.url = url.clone();
+                    if let Some(tab) = tabs_for_navigation
+                        .borrow_mut()
+                        .iter_mut()
+                        .find(|tab| tab.id == id)
+                    {
+                        tab.url = url.clone();
+                    }
                 }
                 if active_for_navigation.get() == id {
                     let language = { prefs_for_navigation.borrow().language.clone() };
