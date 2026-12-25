@@ -740,10 +740,17 @@ fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
         r#"
 (() => {{
   const incoming = {config_json};
-  // Keep the native new-window handler as the primary guard, and also
-  // neutralize window.open() when popup protection is enabled.
-  if (incoming.blockPopups && typeof window.open === 'function') {{
-    window.open = function() {{ return null; }};
+  // Keep the native new-window handler as the primary guard. Preserve the
+  // original function so changing the popup preference takes effect live.
+  if (typeof window.open === 'function') {{
+    if (!window.__NOVA_ORIGINAL_OPEN__) {{
+      Object.defineProperty(window, '__NOVA_ORIGINAL_OPEN__', {{
+        value: window.open.bind(window), configurable: false
+      }});
+    }}
+    window.open = incoming.blockPopups
+      ? function() {{ return null; }}
+      : window.__NOVA_ORIGINAL_OPEN__;
   }}
   const novaStartYoutubeHelper = () => {{
     const host = (location.hostname || '').toLowerCase();
@@ -774,7 +781,9 @@ fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
   const previous = window[key];
   if (previous) {{
     previous.config = incoming;
-    if (!incoming.enabled && window.__NOVA_YOUTUBE_SKIP_TIMER__) {{
+    const currentHost = (location.hostname || '').toLowerCase();
+    const isAllowed = incoming.allowlist.some(domain => currentHost === domain || currentHost.endsWith('.' + domain));
+    if ((!incoming.enabled || isAllowed) && window.__NOVA_YOUTUBE_SKIP_TIMER__) {{
       clearInterval(window.__NOVA_YOUTUBE_SKIP_TIMER__);
       window.__NOVA_YOUTUBE_SKIP_TIMER__ = null;
     }} else {{
@@ -832,9 +841,38 @@ fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
   if (window.WebSocket) {{ const Native=window.WebSocket; try{{window.WebSocket=new Proxy(Native,{{construct(target,args,newTarget){{if(state.shouldBlock(args[0]))throw new DOMException('Blocked by NOVA Shield','SecurityError');return Reflect.construct(target,args,newTarget);}}}});}}catch(_){{}} }}
   if (window.EventSource) {{ const Native=window.EventSource; try{{window.EventSource=new Proxy(Native,{{construct(target,args,newTarget){{if(state.shouldBlock(args[0]))throw new DOMException('Blocked by NOVA Shield','SecurityError');return Reflect.construct(target,args,newTarget);}}}});}}catch(_){{}} }}
   if (window.MutationObserver && document) {{
-    const observer=new MutationObserver(records=>{{for(const record of records){{if(record.type==='attributes')state.inspect(record.target);for(const node of record.addedNodes||[])state.scan(node);}}}});
-    observer.observe(document,{{subtree:true,childList:true,attributes:true,attributeFilter:['src','href']}});
-    state.scan(document);
+    // Batch dynamic DOM scans instead of recursively walking every inserted
+    // subtree inside each mutation callback. Native request filtering remains
+    // the immediate layer; this bounded scan is only a fallback.
+    const pendingNodes = new Set();
+    let scanTimer = 0;
+    const flushPendingScans = () => {{
+      scanTimer = 0;
+      let processed = 0;
+      for (const node of pendingNodes) {{
+        pendingNodes.delete(node);
+        state.scan(node);
+        processed += 1;
+        if (processed >= 80) break;
+      }}
+      if (pendingNodes.size && !scanTimer) scanTimer = setTimeout(flushPendingScans, 60);
+    }};
+    const observer = new MutationObserver(records => {{
+      for (const record of records) {{
+        if (record.type === 'attributes') state.inspect(record.target);
+        for (const node of record.addedNodes || []) {{
+          if (pendingNodes.size < 500) pendingNodes.add(node);
+        }}
+      }}
+      if (pendingNodes.size && !scanTimer) scanTimer = setTimeout(flushPendingScans, 50);
+    }});
+    observer.observe(document, {{subtree:true, childList:true, attributes:true, attributeFilter:['src','href']}});
+    const initialResourceScan = () => state.scan(document);
+    if (typeof window.requestIdleCallback === 'function') {{
+      window.requestIdleCallback(initialResourceScan, {{timeout:1200}});
+    }} else {{
+      setTimeout(initialResourceScan, 80);
+    }}
   }}
   // Ask the native adblock-rust engine for URL-specific and generic cosmetic
   // selectors. Generic class/id discovery is incremental and bounded to avoid
@@ -2669,6 +2707,8 @@ fn select_tab(
     chrome: &SharedChrome,
     status: &SharedStatus,
     prefs: &SharedPrefs,
+    size: &SharedSize,
+    video_fullscreen: &Rc<Cell<bool>>,
 ) {
     let tab_exists = {
         let current_tabs = tabs.borrow();
@@ -2677,6 +2717,7 @@ fn select_tab(
     if tab_exists {
         active.set(id);
         update_visibility(tabs, id);
+        resize_webviews(size.get(), chrome, tabs, active, video_fullscreen);
         let language = { prefs.borrow().language.clone() };
         *status.borrow_mut() = localized_text(&language, "status.tab_switched");
         sync_chrome(chrome, tabs, active, status);
@@ -3116,6 +3157,8 @@ fn main() -> wry::Result<()> {
                             &chrome_for_ipc,
                             &status_for_ipc,
                             &preferences_for_ipc,
+                            &size_for_ipc,
+                            &video_fullscreen_for_ipc,
                         );
                     }
                 }
@@ -3156,6 +3199,13 @@ fn main() -> wry::Result<()> {
 
                             active_for_ipc.set(new_id);
                             update_visibility(&tabs_for_ipc, new_id);
+                            resize_webviews(
+                                size_for_ipc.get(),
+                                &chrome_for_ipc,
+                                &tabs_for_ipc,
+                                &active_for_ipc,
+                                &video_fullscreen_for_ipc,
+                            );
                         }
                     }
                     let language = { preferences_for_ipc.borrow().language.clone() };
