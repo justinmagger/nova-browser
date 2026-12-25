@@ -1431,13 +1431,20 @@ fn unique_download_path(directory: &Path, filename: &str) -> PathBuf {
     directory.join(format!("download-{}.bin", std::process::id()))
 }
 
-fn download_destination(source_url: &str, suggested_path: &Path) -> Result<PathBuf, String> {
-    let directory = downloads_directory();
-    fs::create_dir_all(&directory).map_err(|error| {
+fn download_destination_in(
+    directory: &Path,
+    source_url: &str,
+    suggested_path: &Path,
+) -> Result<PathBuf, String> {
+    fs::create_dir_all(directory).map_err(|error| {
         format!("could not create downloads directory {}: {error}", directory.display())
     })?;
     let filename = safe_download_filename(suggested_path, source_url);
-    Ok(unique_download_path(&directory, &filename))
+    Ok(unique_download_path(directory, &filename))
+}
+
+fn download_destination(source_url: &str, suggested_path: &Path) -> Result<PathBuf, String> {
+    download_destination_in(&downloads_directory(), source_url, suggested_path)
 }
 
 /// Page WebViews execute untrusted website code, so their IPC bridge must never
@@ -3076,6 +3083,7 @@ mod tests {
     };
     use adblock::{FilterSet, lists::ParseOptions};
     use serde_json::Value;
+    use std::path::Path;
 
     #[test]
     fn accepts_https_urls() {
@@ -3476,14 +3484,17 @@ mod tests {
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&directory);
-        std::env::set_var("XDG_DOWNLOAD_DIR", &directory);
-        let target = download_destination(
+        let target = super::download_destination_in(
+            &directory,
             "https://example.com/report.pdf",
-            Path::new("/tmp/../../report.pdf")
-        ).expect("download destination");
+            Path::new("/tmp/../../report.pdf"),
+        )
+        .expect("download destination");
         assert_eq!(target.parent(), Some(directory.as_path()));
-        assert_eq!(target.file_name().and_then(|name| name.to_str()), Some("report.pdf"));
+        assert_eq!(
+            target.file_name().and_then(|name| name.to_str()),
+            Some("report.pdf")
+        );
         let _ = std::fs::remove_dir_all(&directory);
-        std::env::remove_var("XDG_DOWNLOAD_DIR");
     }
 }
