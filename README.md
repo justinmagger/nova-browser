@@ -11,6 +11,8 @@ NOVA Shield uses Brave's open-source `adblock-rust` engine for native network fi
 Core subscriptions:
 
 - [EasyList](https://easylist.to/easylist/easylist.txt) — ads, ad servers, banners, popups and video-ad rules.
+- [AdGuard Base filter](https://filters.adtidy.org/extension/ublock/filters/2.txt) — additional maintained ad and content-blocking rules.
+- [AdGuard Tracking Protection](https://filters.adtidy.org/extension/ublock/filters/3.txt) — cross-site tracking and telemetry rules.
 - [EasyPrivacy](https://easylist.to/easylist/easyprivacy.txt) — analytics, tracking pixels, telemetry and trackers.
 - [EasyList Germany](https://easylist.to/easylistgermany/easylistgermany.txt) — German regional rules.
 - [Brave Unbreak](https://github.com/brave/adblock-lists) — compatibility exceptions to reduce site breakage.
@@ -31,7 +33,7 @@ Optional subscriptions (enabled with Strict mode or the annoyance toggle as appr
 
 NOVA also includes four narrowly scoped compatibility rules documented by the [AdBlockTest project](https://adblock.turtlecute.org/) so its own cosmetic and script-loading checks can exercise those capabilities. They only target the test hostname (or its listed test script paths).
 
-Lists are downloaded on startup if their cached copy is older than 24 hours. Previous cached copies are retained if an update fails. The cache is under `$XDG_CACHE_HOME/nova-browser/filter-lists` (or `~/.cache/nova-browser/filter-lists`). NOVA keeps a 140,000-rule budget to leave margin below WebKit's content-blocker limit.
+Stale or missing lists are refreshed on a background worker so a slow network does not delay the browser window. NOVA starts with the last known-good cache and built-in fallback rules, then compiles and attaches refreshed rules in-place when downloads finish. Previous cached copies are retained if an update fails. The cache is under `$XDG_CACHE_HOME/nova-browser/filter-lists` (or `~/.cache/nova-browser/filter-lists`). NOVA keeps a 140,000-rule budget to leave margin below WebKit's content-blocker limit.
 
 ### Settings
 
@@ -39,7 +41,7 @@ Settings include a global on/off switch, Balanced and Strict modes, optional ann
 
 ### Limitations
 
-`adblock-rust` is the Rust engine used by Brave and supports network rules, cosmetic filters and uBlock Origin syntax extensions. However, NOVA combines EasyList-family and uBlock Origin subscriptions using Brave's `adblock-rust`, then exports the rules that WebKit's native content-blocking format can represent. Advanced redirects, CSP, parameter-removal rules, many full-regex rules, procedural cosmetic rules and `+js` scriptlets cannot all be represented and are omitted. WebKit's content-blocker does not provide the full dynamic filtering/scriptlet system of uBlock Origin or Brave Shields. YouTube ads can still appear when delivery changes or ads are served through first-party/player paths; no ad blocker can guarantee permanent removal.
+`adblock-rust` is the Rust engine used by Brave and supports network rules, cosmetic filters and uBlock Origin syntax extensions. However, NOVA combines EasyList-family and uBlock Origin subscriptions using Brave's `adblock-rust`, then exports the rules that WebKit's native content-blocking format can represent. Advanced redirects, CSP, parameter-removal rules, many full-regex rules, procedural cosmetic rules and `+js` scriptlets cannot all be represented and are omitted. WebKit's content-blocker does not provide the full dynamic filtering/scriptlet system of uBlock Origin or Brave Shields. YouTube ads can still appear when delivery changes or ads are served through first-party/player paths. NOVA also attempts to click available skip controls, close ad overlays and temporarily accelerate ad segments, but this best-effort helper can break when YouTube changes its player and is not a guarantee of permanent ad removal.
 
 The active rule statistics in Settings show compiled native rules and converted source rules, not a count of individual blocked network requests. Cosmetic rules are computed per URL; dynamic generic class/id selectors are queried incrementally from the page DOM with bounded batches.
 
@@ -75,6 +77,10 @@ cargo run --release
 ```
 
 Or use `./run.fish` (uses XWayland for the tested CachyOS Wayland setup when `DISPLAY` is available). To start SearXNG and the browser together, use `./run-with-search.fish`.
+
+## Responsiveness
+
+The browser shell updates status text independently from the tab strip, reconciles tab buttons by stable IDs instead of recreating them on every synchronization, resizes only the active page WebView, and refreshes filter subscriptions off the UI thread.
 
 ## Persistent website sessions
 
