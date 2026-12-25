@@ -405,14 +405,24 @@ impl BrowserLibrary {
         self.save();
     }
 
-    pub fn record_closed_tab(&mut self, tab: ClosedTab) {
+    pub fn record_closed_tab(&mut self, mut tab: ClosedTab) {
         if !is_http_url(&tab.url) {
             return;
+        }
+        if tab.closed_at == 0 {
+            tab.closed_at = now_seconds();
         }
         self.closed_tabs.retain(|item| item.url != tab.url);
         self.closed_tabs.insert(0, tab);
         self.closed_tabs.truncate(MAX_CLOSED_TABS);
         self.save();
+    }
+
+    pub fn take_closed_tab(&mut self, url: &str) -> Option<ClosedTab> {
+        let index = self.closed_tabs.iter().position(|item| item.url == url)?;
+        let item = self.closed_tabs.remove(index);
+        self.save();
+        Some(item)
     }
 
     pub fn take_last_closed_tab(&mut self) -> Option<ClosedTab> {
