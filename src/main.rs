@@ -2179,7 +2179,7 @@ fn search_with_nova(query: &str) -> Result<Vec<Value>, String> {
         std::env::var("NOVA_SEARCH_URL").unwrap_or_else(|_| "http://127.0.0.1:8080".to_string());
     let endpoint = format!("{}/search", base.trim_end_matches('/'));
     let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(18))
+        .timeout(Duration::from_secs(8))
         .user_agent("NOVA Browser/0.5.0 (NOVA Search)")
         .build()
         .map_err(|err| format!("HTTP-Client konnte nicht gestartet werden: {err}"))?;
@@ -2354,58 +2354,120 @@ fn navigate_tab(
             if let Ok(mut data) = library.lock() {
                 data.record_search(&query);
             }
-            match search_with_nova(&query) {
-            Ok(results) => {
-                let html = search_page_html(&query, &results, &language);
-                if let Err(err) = view.load_html(&html) {
-                    set_status(
-                        format!(
-                            "{}: {err}",
-                            localized_text(&language, "status.search_results_failed")
-                        ),
-                        chrome,
-                        tabs,
-                        active,
-                        status,
-                    );
-                    return;
-                }
-                if let Some(tab) = tabs.borrow_mut().iter_mut().find(|tab| tab.id == id) {
-                    tab.title = format!("{} – NOVA Search", query);
-                    tab.url = query.clone();
-                }
-                persist_session(tabs, active, library);
+
+            // Search in a worker so a missing local SearXNG service never
+            // freezes the GTK/WebKit UI while the request is pending.
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let worker_query = query.clone();
+            let worker_spawned = std::thread::Builder::new()
+                .name("nova-search".to_string())
+                .spawn(move || {
+                    let result = search_with_nova(&worker_query);
+                    let _ = sender.send(result);
+                });
+
+            if let Err(err) = worker_spawned {
+                warn!("NOVA Search worker could not start: {err}");
                 set_status(
-                    format!(
-                        "NOVA Search · {} {}",
-                        results.len(),
-                        localized_text(&language, "search.results")
-                    ),
+                    "NOVA Search could not start",
                     chrome,
                     tabs,
                     active,
                     status,
                 );
+                return;
             }
-            Err(err) => {
-                let html = search_error_html(&query, &err, &language);
-                if let Err(load_err) = view.load_html(&html) {
-                    warn!("NOVA Search error page could not be loaded: {load_err}; original error: {err}");
+
+            set_status(
+                "Searching with NOVA Search…",
+                chrome,
+                tabs,
+                active,
+                status,
+            );
+
+            let view_for_search = Rc::clone(&view);
+            let tabs_for_search = Rc::clone(tabs);
+            let active_for_search = Rc::clone(active);
+            let chrome_for_search = Rc::clone(chrome);
+            let status_for_search = Rc::clone(status);
+            let library_for_search = Arc::clone(library);
+            let query_for_search = query.clone();
+            let language_for_search = language.clone();
+
+            glib::timeout_add_local(Duration::from_millis(40), move || {
+                match receiver.try_recv() {
+                    Ok(Ok(results)) => {
+                        let html = search_page_html(&query_for_search, &results, &language_for_search);
+                        if let Err(err) = view_for_search.load_html(&html) {
+                            set_status(
+                                format!("{}: {err}", localized_text(&language_for_search, "status.search_results_failed")),
+                                &chrome_for_search, &tabs_for_search, &active_for_search, &status_for_search,
+                            );
+                            return glib::ControlFlow::Break;
+                        }
+                        if let Some(tab) = tabs_for_search.borrow_mut().iter_mut().find(|tab| tab.id == id) {
+                            tab.title = format!("{} – NOVA Search", query_for_search);
+                            tab.url = query_for_search.clone();
+                        }
+                        persist_session(&tabs_for_search, &active_for_search, &library_for_search);
+                        set_status(
+                            format!(
+                                "NOVA Search · {} {}",
+                                results.len(),
+                                localized_text(&language_for_search, "search.results")
+                            ),
+                            &chrome_for_search, &tabs_for_search, &active_for_search, &status_for_search,
+                        );
+                        glib::ControlFlow::Break
+                    }
+                    Ok(Err(err)) => {
+                        warn!("NOVA Search failed; opening the web-search fallback: {err}");
+                        let mut fallback = match Url::parse("https://duckduckgo.com/") {
+                            Ok(url) => url,
+                            Err(parse_err) => {
+                                set_status(
+                                    format!("NOVA Search unavailable: {parse_err}"),
+                                    &chrome_for_search, &tabs_for_search, &active_for_search, &status_for_search,
+                                );
+                                return glib::ControlFlow::Break;
+                            }
+                        };
+                        fallback.query_pairs_mut().append_pair("q", &query_for_search);
+                        match view_for_search.load_url(fallback.as_str()) {
+                            Ok(()) => {
+                                if let Some(tab) = tabs_for_search.borrow_mut().iter_mut().find(|tab| tab.id == id) {
+                                    tab.title = format!("{} – Web Search", query_for_search);
+                                    tab.url = fallback.to_string();
+                                }
+                                persist_session(&tabs_for_search, &active_for_search, &library_for_search);
+                                set_status(
+                                    "NOVA Search offline · using web-search fallback",
+                                    &chrome_for_search, &tabs_for_search, &active_for_search, &status_for_search,
+                                );
+                            }
+                            Err(load_err) => {
+                                let html = search_error_html(&query_for_search, &err, &language_for_search);
+                                let _ = view_for_search.load_html(&html);
+                                set_status(
+                                    localized_text(&language_for_search, "status.search_unavailable"),
+                                    &chrome_for_search, &tabs_for_search, &active_for_search, &status_for_search,
+                                );
+                                warn!("Web-search fallback also failed: {load_err}");
+                            }
+                        }
+                        glib::ControlFlow::Break
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        set_status(
+                            "NOVA Search worker stopped unexpectedly",
+                            &chrome_for_search, &tabs_for_search, &active_for_search, &status_for_search,
+                        );
+                        glib::ControlFlow::Break
+                    }
                 }
-                if let Some(tab) = tabs.borrow_mut().iter_mut().find(|tab| tab.id == id) {
-                    tab.title = localized_text(&language, "search.tab_title");
-                    tab.url = query.clone();
-                }
-                set_status(
-                    localized_text(&language, "status.search_unavailable"),
-                    chrome,
-                    tabs,
-                    active,
-                    status,
-                );
-                warn!("NOVA Search failed: {err}");
-            }
-            }
+            });
         },
     }
 }
