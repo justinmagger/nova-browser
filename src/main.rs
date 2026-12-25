@@ -2506,6 +2506,7 @@ fn make_page_view(
     let prefs_for_load = Rc::clone(prefs);
     let library_for_load = Arc::clone(library);
     let permission_origin_for_navigation = Arc::clone(&page_origin);
+    let library_for_navigation = Arc::clone(library);
 
     let page_prefs = { prefs.borrow().clone() };
     let page_language = page_prefs.language.clone();
@@ -2669,6 +2670,7 @@ fn make_page_view(
                     {
                         tab.url = url.clone();
                     }
+                    persist_session(&tabs_for_navigation, &active_for_navigation, &library_for_navigation);
                 }
                 if active_for_navigation.get() == id {
                     let language = { prefs_for_navigation.borrow().language.clone() };
@@ -2678,6 +2680,12 @@ fn make_page_view(
                         &tabs_for_navigation,
                         &active_for_navigation,
                         &status_for_navigation,
+                    );
+                    sync_shield_site_button(
+                        &chrome_for_navigation,
+                        &tabs_for_navigation,
+                        &active_for_navigation,
+                        &prefs_for_navigation,
                     );
                 }
             }
@@ -3805,6 +3813,7 @@ fn main() -> wry::Result<()> {
                             &size_for_ipc,
                             &video_fullscreen_for_ipc,
                         );
+                        persist_session(&tabs_for_ipc, &active_for_ipc, &library_for_ipc);
                     }
                 }
                 "close-tab" => {
@@ -3938,11 +3947,20 @@ fn main() -> wry::Result<()> {
                 &active_for_ipc,
                 &status_for_ipc,
             );
+            sync_bookmark_bar(&chrome_for_ipc, &library_for_ipc);
+            sync_shield_site_button(
+                &chrome_for_ipc,
+                &tabs_for_ipc,
+                &active_for_ipc,
+                &preferences_for_ipc,
+            );
         })
         .build_gtk(&fixed)?;
 
     *chrome.borrow_mut() = Some(Rc::new(chrome_view));
     sync_chrome(&chrome, &tabs, &active, &status);
+    sync_bookmark_bar(&chrome, &library);
+    sync_shield_site_button(&chrome, &tabs, &active, &preferences);
     apply_chrome_preferences(&chrome, &startup_prefs);
 
     // Once background downloads finish, compile and attach the refreshed
@@ -3983,6 +4001,7 @@ fn main() -> wry::Result<()> {
     let tabs_for_events = Rc::clone(&tabs);
     let active_for_events = Rc::clone(&active);
     let video_fullscreen_for_events = Rc::clone(&video_fullscreen);
+    let library_for_events = Arc::clone(&library);
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -3992,6 +4011,7 @@ fn main() -> wry::Result<()> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                persist_session(&tabs_for_events, &active_for_events, &library_for_events);
                 *control_flow = ControlFlow::Exit;
             }
             Event::WindowEvent {
