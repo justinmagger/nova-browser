@@ -51,6 +51,9 @@ jobs:
       - name: Format Rust source
         run: cargo fmt --all
 
+      - name: Validate embedded browser JavaScript
+        run: node scripts/check-html-js.mjs
+
       - name: Check the application
         run: cargo check --locked
 
