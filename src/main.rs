@@ -2354,6 +2354,11 @@ fn navigate_tab(
             if let Ok(mut data) = library.lock() {
                 data.record_search(&query);
             }
+            if let Some(tab) = tabs.borrow_mut().iter_mut().find(|tab| tab.id == id) {
+                tab.title = format!("{} – Searching", query);
+                tab.url = query.clone();
+            }
+            sync_chrome(chrome, tabs, active, status);
 
             // Search in a worker so a missing local SearXNG service never
             // freezes the GTK/WebKit UI while the request is pending.
@@ -2398,6 +2403,15 @@ fn navigate_tab(
             glib::timeout_add_local(Duration::from_millis(40), move || {
                 match receiver.try_recv() {
                     Ok(Ok(results)) => {
+                        let request_is_current = {
+                            let current = tabs_for_search.borrow();
+                            current.iter().find(|tab| tab.id == id)
+                                .map(|tab| tab.url == query_for_search)
+                                .unwrap_or(false)
+                        };
+                        if !request_is_current {
+                            return glib::ControlFlow::Break;
+                        }
                         let html = search_page_html(&query_for_search, &results, &language_for_search);
                         if let Err(err) = view_for_search.load_html(&html) {
                             set_status(
@@ -2422,6 +2436,15 @@ fn navigate_tab(
                         glib::ControlFlow::Break
                     }
                     Ok(Err(err)) => {
+                        let request_is_current = {
+                            let current = tabs_for_search.borrow();
+                            current.iter().find(|tab| tab.id == id)
+                                .map(|tab| tab.url == query_for_search)
+                                .unwrap_or(false)
+                        };
+                        if !request_is_current {
+                            return glib::ControlFlow::Break;
+                        }
                         warn!("NOVA Search failed; opening the web-search fallback: {err}");
                         let mut fallback = match Url::parse("https://duckduckgo.com/") {
                             Ok(url) => url,
