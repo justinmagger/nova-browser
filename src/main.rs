@@ -2186,9 +2186,9 @@ fn make_page_view(
             }
         });
 
-    // Wry hooks WebKit downloads on the shared WebContext, not on an individual
-    // WebView. Register these callbacks only on the first tab to avoid duplicate
-    // destination handlers and repeated UI events when additional tabs are opened.
+    // Wry reports WebKit downloads through the shared WebContext. Install the
+    // NOVA UI observer only once so downloads from multiple tabs are not displayed
+    // repeatedly in the toolbar.
     let builder = if id == 1 {
         builder
             .with_download_started_handler(move |url, destination| {
