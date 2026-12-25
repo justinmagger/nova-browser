@@ -2774,11 +2774,9 @@ fn make_page_view(
             }
         })
         ;
-    // Wry registers download callbacks on the shared WebContext. It does
-    // this for every WebView, including tabs that keep the default allow-all
-    // handler. Do not rewrite the suggested path here: later handlers on the
-    // same context may receive the same download and override that destination.
-    // Preserve Wry's already-absolute destination and only observe the lifecycle.
+    // Wry attaches download handlers to the shared WebContext. Keep NOVA's
+    // download policy on the first WebView only so the first decide-destination
+    // handler chooses and records one writable destination for every tab.
     let builder = if id == 1 {
         builder
             .with_download_started_handler({
