@@ -1921,6 +1921,20 @@ fn load_home_page(
     }
 }
 
+fn notify_download_ui(chrome: &SharedChrome, event: Value) {
+    let chrome_view = { chrome.borrow().clone() };
+    if let Some(view) = chrome_view {
+        if let Ok(encoded) = serde_json::to_string(&event) {
+            let script = format!(
+                "window.novaDownloadEvent && window.novaDownloadEvent({encoded});"
+            );
+            if let Err(err) = view.evaluate_script(&script) {
+                warn!("NOVA-Downloadstatus konnte nicht aktualisiert werden: {err}");
+            }
+        }
+    }
+}
+
 fn make_page_view(
     id: u64,
     web_context: &mut WebContext,
@@ -1956,6 +1970,8 @@ fn make_page_view(
     let page_prefs = { prefs.borrow().clone() };
     let page_language = page_prefs.language.clone();
     let shield_script = adblock_initialization_script(&page_prefs);
+    let chrome_for_download_started = Rc::clone(chrome);
+    let chrome_for_download_completed = Rc::clone(chrome);
     let builder = WebViewBuilder::new_with_web_context(web_context)
         .with_initialization_script_for_main_only(shield_script, false)
         .with_html(localized_home_html(&page_language))
@@ -2169,6 +2185,37 @@ fn make_page_view(
                 }
             }
         });
+
+    // Wry reports WebKit downloads through the shared WebContext. Install the
+    // NOVA UI observer only once so downloads from multiple tabs are not displayed
+    // repeatedly in the toolbar.
+    let builder = if id == 1 {
+        builder
+            .with_download_started_handler(move |url, destination| {
+                notify_download_ui(
+                    &chrome_for_download_started,
+                    json!({
+                        "type": "started",
+                        "url": url,
+                        "path": destination.to_string_lossy().to_string()
+                    }),
+                );
+                true
+            })
+            .with_download_completed_handler(move |url, path, succeeded| {
+                notify_download_ui(
+                    &chrome_for_download_completed,
+                    json!({
+                        "type": "completed",
+                        "url": url,
+                        "path": path.map(|value| value.to_string_lossy().to_string()),
+                        "success": succeeded
+                    }),
+                );
+            })
+    } else {
+        builder
+    };
 
     let view = builder.build_gtk(fixed).map(Rc::new)?;
 
