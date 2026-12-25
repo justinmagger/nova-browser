@@ -2845,8 +2845,14 @@ fn make_page_view(
                                 open_download_path(path, action == "show-download");
                             }
                             "reopen-closed" => {
-                                let closed = library_for_page_ipc.lock().ok()
-                                    .and_then(|mut data| data.take_last_closed_tab());
+                                let requested_url = payload.get("url").and_then(Value::as_str).unwrap_or("");
+                                let closed = library_for_page_ipc.lock().ok().and_then(|mut data| {
+                                    if requested_url.is_empty() {
+                                        data.take_last_closed_tab()
+                                    } else {
+                                        data.take_closed_tab(requested_url)
+                                    }
+                                });
                                 if let Some(closed) = closed {
                                     navigate_tab(id, &closed.url, &tabs_for_page_ipc, &active_for_page_ipc,
                                         &chrome_for_page_ipc, &status_for_page_ipc, &prefs_for_page_ipc,
