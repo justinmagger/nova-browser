@@ -2479,7 +2479,9 @@ fn make_page_view(
     restore_fullscreen: &Rc<Cell<bool>>,
     size: &SharedSize,
     shield: &SharedShield,
+    library: &SharedLibrary,
 ) -> wry::Result<Rc<WebView>> {
+    let page_origin = Arc::new(Mutex::new(String::new()));
     let tabs_for_navigation = Rc::clone(tabs);
     let active_for_navigation = Rc::clone(active);
     let chrome_for_navigation = Rc::clone(chrome);
@@ -2494,6 +2496,8 @@ fn make_page_view(
     let chrome_for_load = Rc::clone(chrome);
     let status_for_load = Rc::clone(status);
     let prefs_for_load = Rc::clone(prefs);
+    let library_for_load = Arc::clone(library);
+    let permission_origin_for_navigation = Arc::clone(&page_origin);
 
     let page_prefs = { prefs.borrow().clone() };
     let page_language = page_prefs.language.clone();
@@ -2505,7 +2509,80 @@ fn make_page_view(
         .with_focused(false)
         .with_clipboard(true)
         .with_devtools(true)
-        .with_permission_handler(|_kind| wry::PermissionResponse::Deny)
+        .with_permission_handler({
+            let permission_origin = Arc::clone(&page_origin);
+            let permission_library = Arc::clone(library);
+            move |kind| {
+                let origin = permission_origin
+                    .lock()
+                    .map(|value| value.clone())
+                    .unwrap_or_default();
+                if origin.is_empty() {
+                    return PermissionResponse::Deny;
+                }
+                let kind_key = format!("{kind:?}");
+                if let Some(saved) = permission_library
+                    .lock()
+                    .ok()
+                    .and_then(|data| data.permission(&origin, &kind_key))
+                {
+                    return if saved { PermissionResponse::Allow } else { PermissionResponse::Deny };
+                }
+
+                let label = match kind {
+                    PermissionKind::Microphone => "Mikrofon",
+                    PermissionKind::Camera => "Kamera",
+                    PermissionKind::Geolocation => "Standort",
+                    PermissionKind::Notifications => "Benachrichtigungen",
+                    PermissionKind::ClipboardRead => "Zwischenablage lesen",
+                    PermissionKind::DisplayCapture => "Bildschirmfreigabe",
+                    PermissionKind::Midi => "MIDI-Geräte",
+                    PermissionKind::Sensors => "Sensoren",
+                    PermissionKind::MediaKeySystemAccess => "geschützte Medien",
+                    PermissionKind::LocalFonts => "lokale Schriftarten",
+                    PermissionKind::WindowManagement => "Fensterverwaltung",
+                    PermissionKind::PointerLock => "Mauszeiger-Steuerung",
+                    PermissionKind::AutomaticDownloads => "automatische Downloads",
+                    PermissionKind::FileSystemAccess => "Dateisystemzugriff",
+                    PermissionKind::Autoplay => "automatische Medienwiedergabe",
+                    _ => "eine Browser-Berechtigung",
+                };
+                let message = format!("{origin} möchte auf {label} zugreifen.");
+                // Wry dispatches WebKitGTK permission requests from the GTK
+                // main loop. A native modal dialog keeps the decision local.
+                let dialog = gtk::MessageDialog::new(
+                    None::<&gtk::Window>,
+                    gtk::DialogFlags::MODAL,
+                    gtk::MessageType::Question,
+                    gtk::ButtonsType::None,
+                    &message,
+                );
+                dialog.set_title(Some("NOVA · Website-Berechtigung"));
+                dialog.add_button("Einmal blockieren", gtk::ResponseType::Reject);
+                dialog.add_button("Immer blockieren", gtk::ResponseType::No);
+                dialog.add_button("Einmal erlauben", gtk::ResponseType::Accept);
+                dialog.add_button("Immer erlauben", gtk::ResponseType::Yes);
+                let response = dialog.run();
+                dialog.close();
+
+                match response {
+                    gtk::ResponseType::Accept => PermissionResponse::Allow,
+                    gtk::ResponseType::Yes => {
+                        if let Ok(mut data) = permission_library.lock() {
+                            data.set_permission(&origin, &kind_key, true);
+                        }
+                        PermissionResponse::Allow
+                    }
+                    gtk::ResponseType::No => {
+                        if let Ok(mut data) = permission_library.lock() {
+                            data.set_permission(&origin, &kind_key, false);
+                        }
+                        PermissionResponse::Deny
+                    }
+                    _ => PermissionResponse::Deny,
+                }
+            }
+        })
         .with_new_window_req_handler({
             let popup_prefs = Rc::clone(prefs);
             move |_url, _features| {
@@ -2516,28 +2593,41 @@ fn make_page_view(
                 }
             }
         })
-        .with_download_started_handler(|url, path| {
-            match download_destination(&url, path) {
-                Ok(destination) => {
-                    info!("NOVA download started: {} -> {}", url, destination.display());
-                    *path = destination;
-                    true
-                }
-                Err(error) => {
-                    warn!("NOVA download rejected: {error}");
-                    false
+        .with_download_started_handler({
+            let download_library = Arc::clone(library);
+            move |url, path| {
+                match download_destination(&url, path) {
+                    Ok(destination) => {
+                        info!("NOVA download started: {} -> {}", url, destination.display());
+                        *path = destination.clone();
+                        if let Ok(mut data) = download_library.lock() {
+                            data.record_download_started(&url, &destination.to_string_lossy());
+                        }
+                        true
+                    }
+                    Err(error) => {
+                        warn!("NOVA download rejected: {error}");
+                        false
+                    }
                 }
             }
         })
-        .with_download_completed_handler(|url, path, success| {
-            if success {
-                if let Some(path) = path {
-                    info!("NOVA download completed: {} -> {}", url, path.display());
-                } else {
-                    info!("NOVA download completed: {url}");
+        .with_download_completed_handler({
+            let download_library = Arc::clone(library);
+            move |url, path, success| {
+                let path_text = path.as_ref().map(|value| value.to_string_lossy().to_string());
+                if let Ok(mut data) = download_library.lock() {
+                    data.record_download_finished(&url, path_text.as_deref(), success);
                 }
-            } else {
-                warn!("NOVA download failed: {url}");
+                if success {
+                    if let Some(path) = path {
+                        info!("NOVA download completed: {} -> {}", url, path.display());
+                    } else {
+                        info!("NOVA download completed: {url}");
+                    }
+                } else {
+                    warn!("NOVA download failed: {url}");
+                }
             }
         })
         .with_navigation_handler(move |url| {
@@ -2548,6 +2638,13 @@ fn make_page_view(
                 .unwrap_or(false);
 
             if allowed {
+                if let Ok(mut origin) = permission_origin_for_navigation.lock() {
+                    *origin = parsed
+                        .as_ref()
+                        .filter(|value| matches!(value.scheme(), "http" | "https"))
+                        .map(|value| value.origin().ascii_serialization())
+                        .unwrap_or_default();
+                }
                 // load_html() uses about:blank internally. Do not let that
                 // implementation URL overwrite NOVA's virtual nova://start
                 // marker: the page IPC handler uses it to authorize the
@@ -2597,7 +2694,21 @@ fn make_page_view(
                 }
             }
         })
-        .with_on_page_load_handler(move |_event, url| {
+        .with_on_page_load_handler(move |event, url| {
+            if matches!(event, wry::PageLoadEvent::Finished) {
+                let visit = {
+                    let current = tabs_for_load.borrow();
+                    current.iter().find(|tab| tab.id == id)
+                        .map(|tab| (tab.url.clone(), tab.title.clone()))
+                };
+                if let Some((visited_url, title)) = visit {
+                    if is_http_url(&visited_url) {
+                        if let Ok(mut data) = library_for_load.lock() {
+                            data.record_history(&visited_url, &title);
+                        }
+                    }
+                }
+            }
             if active_for_load.get() == id {
                 let language = { prefs_for_load.borrow().language.clone() };
                 *status_for_load.borrow_mut() = format!("{} · {url}", localized_text(&language, "status.page_ready"));
@@ -2616,6 +2727,7 @@ fn make_page_view(
             let status_for_page_ipc = Rc::clone(status);
             let prefs_for_page_ipc = Rc::clone(prefs);
             let shield_for_page_ipc = Rc::clone(shield);
+            let library_for_page_ipc = Arc::clone(library);
             move |request| {
                 let message: Value = match serde_json::from_str(request.body()) {
                     Ok(value) => value,
@@ -2639,6 +2751,35 @@ fn make_page_view(
                 }
 
                 match action {
+                    "home-ready" => {
+                        let payload = library_for_page_ipc
+                            .lock()
+                            .map(|data| data.home_payload())
+                            .unwrap_or(Value::Null);
+                        if let (Some((view, _)), Ok(encoded)) = (
+                            page_view_and_url_for_id(&tabs_for_page_ipc, id),
+                            serde_json::to_string(&payload),
+                        ) {
+                            let script = format!("window.novaHomeData && window.novaHomeData({encoded});");
+                            let _ = view.evaluate_script(&script);
+                        }
+                    }
+                    "search-suggestions" => {
+                        let query = message.get("value").and_then(Value::as_str).unwrap_or("");
+                        let suggestions = search_suggestions(query, &library_for_page_ipc);
+                        if let (Some((view, page_url)), Ok(encoded)) = (
+                            page_view_and_url_for_id(&tabs_for_page_ipc, id),
+                            serde_json::to_string(&suggestions),
+                        ) {
+                            let function = if page_url == HOME_URL {
+                                "novaHomeSuggestions"
+                            } else {
+                                "novaSearchSuggestions"
+                            };
+                            let script = format!("window.{function} && window.{function}({encoded});");
+                            let _ = view.evaluate_script(&script);
+                        }
+                    }
                     "nova-cosmetic-resources" => {
                         if let Some((view, url)) = page_view_and_url_for_id(&tabs_for_page_ipc, id) {
                             let allowed = {
@@ -2680,6 +2821,7 @@ fn make_page_view(
                             &chrome_for_page_ipc,
                             &status_for_page_ipc,
                             &prefs_for_page_ipc,
+                            &library_for_page_ipc,
                         );
                     }
                     "set-preference" => {
