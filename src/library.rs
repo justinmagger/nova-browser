@@ -490,3 +490,63 @@ impl BrowserLibrary {
         serde_json::to_value(self).unwrap_or(Value::Null)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{BrowserLibrary, SessionTab, is_http_url};
+
+    #[test]
+    fn only_http_and_https_urls_are_bookmarkable_history_entries() {
+        assert!(is_http_url("https://example.com/path"));
+        assert!(is_http_url("http://localhost:8080"));
+        assert!(!is_http_url("nova://start"));
+        assert!(!is_http_url("file:///etc/passwd"));
+        assert!(!is_http_url("javascript:alert(1)"));
+        assert!(!is_http_url("not a url"));
+    }
+
+    #[test]
+    fn default_library_has_a_safe_start_session() {
+        let data = BrowserLibrary::default();
+        assert_eq!(data.session_tabs.len(), 1);
+        assert_eq!(data.session_tabs[0].url, "nova://start");
+        assert_eq!(data.folders, vec!["All bookmarks"]);
+    }
+
+    #[test]
+    fn search_suggestions_are_local_and_bounded() {
+        let mut data = BrowserLibrary::default();
+        data.search_history = vec![
+            "rust webkit browser".to_string(),
+            "rust programming".to_string(),
+            "weather tomorrow".to_string(),
+        ];
+        let suggestions = data.suggestions("rust");
+        assert_eq!(suggestions.len(), 2);
+        assert_eq!(suggestions[0], "rust webkit browser");
+    }
+
+    #[test]
+    fn local_library_round_trips_as_json() {
+        let mut data = BrowserLibrary::default();
+        data.bookmarks.push(super::Bookmark {
+            url: "https://example.com".to_string(),
+            title: "Example".to_string(),
+            folder: "Work".to_string(),
+            created_at: 1,
+        });
+        data.session_tabs = vec![
+            SessionTab {
+                url: "https://example.com".to_string(),
+                title: "Example".to_string(),
+                pinned: true,
+                group: "Work".to_string(),
+            },
+        ];
+        let encoded = serde_json::to_string(&data).expect("serialize local data");
+        let decoded: BrowserLibrary = serde_json::from_str(&encoded).expect("deserialize local data");
+        assert_eq!(decoded.bookmarks[0].url, "https://example.com");
+        assert!(decoded.session_tabs[0].pinned);
+    }
+}
+
