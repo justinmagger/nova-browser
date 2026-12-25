@@ -1241,7 +1241,9 @@ youtube.com##.ytp-ad-text-overlay
 youtube.com##.ytp-ad-player-overlay
 youtube.com##.ytp-ad-image-overlay
 youtube.com##.ytp-ad-preview-container
-youtube.com##.ytp-ad-skip-button-container
+youtube.com##.ytp-ad-action-interstitial
+youtube.com##.ytp-ad-message-container
+youtube.com##.ytp-ad-text
 youtube.com##.ytd-display-ad-renderer
 youtube.com##.ytd-ad-slot-renderer
 youtube.com##.ytd-in-feed-ad-layout-renderer
