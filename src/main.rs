@@ -181,6 +181,7 @@ struct BrowserPrefs {
     adblock_enabled: bool,
     adblock_mode: String,
     adblock_allowlist: String,
+    custom_filter_rules: String,
     adblock_annoyances: bool,
     adblock_anti_adblock: bool,
     adblock_malware: bool,
@@ -199,6 +200,7 @@ impl Default for BrowserPrefs {
             adblock_enabled: true,
             adblock_mode: "balanced".to_string(),
             adblock_allowlist: String::new(),
+            custom_filter_rules: String::new(),
             adblock_annoyances: false,
             adblock_anti_adblock: true,
             adblock_malware: true,
@@ -261,6 +263,11 @@ fn load_preferences() -> BrowserPrefs {
         .unwrap_or("")
         .to_string();
     prefs.adblock_allowlist = sanitize_allowlist(&prefs.adblock_allowlist);
+    prefs.custom_filter_rules = value
+        .get("custom_filter_rules")
+        .and_then(Value::as_str)
+        .map(sanitize_custom_filter_rules)
+        .unwrap_or_default();
     prefs.adblock_annoyances = value
         .get("adblock_annoyances")
         .and_then(Value::as_bool)
@@ -306,6 +313,7 @@ fn save_preferences(prefs: BrowserPrefs) {
         "adblock_enabled": prefs.adblock_enabled,
         "adblock_mode": prefs.adblock_mode,
         "adblock_allowlist": prefs.adblock_allowlist,
+        "custom_filter_rules": prefs.custom_filter_rules,
         "adblock_annoyances": prefs.adblock_annoyances,
         "adblock_anti_adblock": prefs.adblock_anti_adblock,
         "adblock_malware": prefs.adblock_malware,
@@ -514,6 +522,10 @@ fn settings_page_html(
             "__ADBLOCK_ALLOWLIST__",
             &escape_html(&prefs.adblock_allowlist),
         )
+        .replace(
+            "__ADBLOCK_CUSTOM_FILTERS__",
+            &escape_html(&prefs.custom_filter_rules),
+        )
         .replace("__NOVA_TRANSLATIONS__", &locale_catalog_json())
         .replace(
             "__CURRENT_LANGUAGE__",
@@ -659,6 +671,40 @@ fn sanitize_allowlist(raw: &str) -> String {
         }
     }
     domains.join("\n")
+}
+
+const MAX_CUSTOM_FILTER_BYTES: usize = 1024 * 1024;
+const MAX_CUSTOM_FILTER_LINES: usize = 20_000;
+const MAX_CUSTOM_FILTER_LINE_BYTES: usize = 4_096;
+
+fn sanitize_custom_filter_rules(raw: &str) -> String {
+    let mut output = String::new();
+    for raw_line in raw.lines().take(MAX_CUSTOM_FILTER_LINES) {
+        let line = raw_line.trim();
+        if line.is_empty() || line.len() > MAX_CUSTOM_FILTER_LINE_BYTES {
+            continue;
+        }
+        if line.chars().any(|character| character.is_control() && character != '\\t') {
+            continue;
+        }
+        let is_comment = line.starts_with('!');
+        let looks_like_rule = line.starts_with("||")
+            || line.starts_with("@@")
+            || line.starts_with('|')
+            || line.starts_with('/')
+            || line.contains("##")
+            || line.contains("#@#");
+        if !is_comment && !looks_like_rule {
+            continue;
+        }
+        let next_len = output.len().saturating_add(line.len()).saturating_add(1);
+        if next_len > MAX_CUSTOM_FILTER_BYTES {
+            break;
+        }
+        output.push_str(line);
+        output.push('\\n');
+    }
+    output
 }
 
 fn adblock_domains_for_mode(mode: &str) -> Vec<&'static str> {
@@ -1138,6 +1184,12 @@ youtube.com##.ytd-promoted-video-renderer
 "#;
     filter_set.add_filter_list(YOUTUBE_RULES.to_string(), ParseOptions::default());
 
+    // User-supplied ABP/uBlock-compatible rules are inserted ahead of remote
+    // subscriptions so they survive WebKit's bounded rule conversion budget.
+    if !prefs.custom_filter_rules.is_empty() {
+        filter_set.add_filter_list(prefs.custom_filter_rules.clone(), ParseOptions::default());
+    }
+
     filter_set.add_filter_list(
         TURTLECUTE_COSMETIC_RULES.to_string(),
         ParseOptions::default(),
@@ -1486,6 +1538,7 @@ fn page_ipc_action_allowed(raw_page_url: &str, action: &str) -> bool {
         "set-preference"
         | "set-adblock-mode"
         | "set-adblock-allowlist"
+        | "set-adblock-custom-filters"
         | "set-language"
         | "go-home"
         | "clear-data" => is_settings_page,
@@ -1604,6 +1657,16 @@ fn update_adblock_allowlist(prefs: &SharedPrefs, allowlist: &str) -> BrowserPref
     let snapshot = {
         let mut current = prefs.borrow_mut();
         current.adblock_allowlist = sanitize_allowlist(allowlist);
+        current.clone()
+    };
+    save_preferences(snapshot.clone());
+    snapshot
+}
+
+fn update_adblock_custom_filters(prefs: &SharedPrefs, rules: &str) -> BrowserPrefs {
+    let snapshot = {
+        let mut current = prefs.borrow_mut();
+        current.custom_filter_rules = sanitize_custom_filter_rules(rules);
         current.clone()
     };
     save_preferences(snapshot.clone());
@@ -2340,6 +2403,15 @@ fn make_page_view(
                         }
                         refresh_adblock_filter(snapshot.clone(), &tabs_for_page_ipc, &shield_for_page_ipc);
                         set_status(localized_text(&snapshot.language, "status.shield_allowlist_saved"), &chrome_for_page_ipc, &tabs_for_page_ipc, &active_for_page_ipc, &status_for_page_ipc);
+                    }
+                    "set-adblock-custom-filters" => {
+                        let rules = message.get("value").and_then(Value::as_str).unwrap_or("");
+                        let snapshot = update_adblock_custom_filters(&prefs_for_page_ipc, rules);
+                        if let Err(err) = rebuild_native_filter(&snapshot, &shield_for_page_ipc) {
+                            warn!("NOVA Shield custom filters could not be rebuilt: {err}");
+                        }
+                        refresh_adblock_filter(snapshot.clone(), &tabs_for_page_ipc, &shield_for_page_ipc);
+                        set_status(localized_text(&snapshot.language, "status.shield_custom_filters_saved"), &chrome_for_page_ipc, &tabs_for_page_ipc, &active_for_page_ipc, &status_for_page_ipc);
                     }
                     "set-language" => {
                         let requested = message.get("value").and_then(Value::as_str).unwrap_or("en");
@@ -3433,6 +3505,32 @@ mod tests {
     #[test]
     fn popup_blocking_is_enabled_by_default() {
         assert!(super::BrowserPrefs::default().block_popups);
+    }
+
+    #[test]
+    fn custom_filter_rules_are_empty_by_default() {
+        assert!(super::BrowserPrefs::default().custom_filter_rules.is_empty());
+    }
+
+    #[test]
+    fn custom_filter_rules_keep_abp_syntax_and_drop_unrelated_content() {
+        let sanitized = super::sanitize_custom_filter_rules(
+            "! user rules\\n||ads.example^\\nexample.com##.sponsored\\n<script>alert(1)</script>\\nplain text\\n"
+        );
+        assert_eq!(
+            sanitized,
+            "! user rules\\n||ads.example^\\nexample.com##.sponsored\\n"
+        );
+    }
+
+    #[test]
+    fn custom_filter_rules_obey_total_size_and_line_limits() {
+        let oversized = "||ads.example^\\n".repeat(100_000);
+        let sanitized = super::sanitize_custom_filter_rules(&oversized);
+        assert!(sanitized.len() <= super::MAX_CUSTOM_FILTER_BYTES);
+        assert!(sanitized.lines().count() <= super::MAX_CUSTOM_FILTER_LINES);
+        assert!(!super::sanitize_custom_filter_rules(&format!("||{}^\\n", "a".repeat(5_000)))
+            .contains("aaaa"));
     }
 
     #[test]
