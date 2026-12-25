@@ -3110,6 +3110,16 @@ fn main() -> wry::Result<()> {
 
     let preferences: SharedPrefs = Rc::new(RefCell::new(load_preferences()));
     let startup_prefs = preferences.borrow().clone();
+    let library: SharedLibrary = Arc::new(Mutex::new(BrowserLibrary::load()));
+    let (saved_session, saved_active_index) = library
+        .lock()
+        .map(|data| (data.session_tabs.clone(), data.active_session_index))
+        .unwrap_or_default();
+    let restored_session = if saved_session.is_empty() {
+        vec![SessionTab::default()]
+    } else {
+        saved_session
+    };
 
     let filter_cache_dir = filter_cache_directory();
 
@@ -3163,7 +3173,6 @@ fn main() -> wry::Result<()> {
         "chrome.ready",
     )));
     let active: SharedActive = Rc::new(Cell::new(1));
-    let next_id = Rc::new(Cell::new(2_u64));
     let fullscreen = Rc::new(Cell::new(startup_prefs.start_fullscreen));
     let video_fullscreen = Rc::new(Cell::new(false));
     let restore_fullscreen = Rc::new(Cell::new(startup_prefs.start_fullscreen));
@@ -3184,7 +3193,9 @@ fn main() -> wry::Result<()> {
     let web_context: SharedWebContext =
         Rc::new(RefCell::new(WebContext::new(Some(profile_directory))));
 
-    // Erste Seite wird als Start-Dashboard geladen.
+    // Restore the last browser session without touching the WebKit profile.
+    // The persistent library stores only tab URLs and metadata, not cookies.
+    let first_snapshot = restored_session.first().cloned().unwrap_or_default();
     let first_page = {
         let mut context = web_context.borrow_mut();
         make_page_view(
@@ -3203,15 +3214,75 @@ fn main() -> wry::Result<()> {
             &restore_fullscreen,
             &size,
             &shield_runtime,
+            &library,
         )?
     };
     apply_adblock_to_new_view(&first_page, &startup_prefs, &shield_runtime);
     tabs.borrow_mut().push(BrowserTab {
         id: 1,
-        title: localized_text(&startup_prefs.language, "chrome.new_tab"),
-        url: HOME_URL.to_string(),
-        view: first_page,
+        title: if first_snapshot.title.trim().is_empty() {
+            localized_text(&startup_prefs.language, "chrome.new_tab")
+        } else { first_snapshot.title.clone() },
+        url: if is_http_url(&first_snapshot.url) { first_snapshot.url.clone() } else { HOME_URL.to_string() },
+        pinned: first_snapshot.pinned,
+        group: first_snapshot.group.clone(),
+        view: Rc::clone(&first_page),
     });
+    if is_http_url(&first_snapshot.url) {
+        let _ = first_page.load_url(&first_snapshot.url);
+    }
+
+    for (index, snapshot) in restored_session.iter().enumerate().skip(1) {
+        let id = index as u64 + 1;
+        let view = {
+            let mut context = web_context.borrow_mut();
+            make_page_view(
+                id,
+                &mut *context,
+                &fixed,
+                initial_size,
+                &tabs,
+                &active,
+                &chrome,
+                &status,
+                &preferences,
+                &window,
+                &fullscreen,
+                &video_fullscreen,
+                &restore_fullscreen,
+                &size,
+                &shield_runtime,
+                &library,
+            )?
+        };
+        apply_adblock_to_new_view(&view, &startup_prefs, &shield_runtime);
+        let restored_url = if is_http_url(&snapshot.url) { snapshot.url.clone() } else { HOME_URL.to_string() };
+        tabs.borrow_mut().push(BrowserTab {
+            id,
+            title: if snapshot.title.trim().is_empty() {
+                localized_text(&startup_prefs.language, "chrome.new_tab")
+            } else { snapshot.title.clone() },
+            url: restored_url.clone(),
+            pinned: snapshot.pinned,
+            group: snapshot.group.clone(),
+            view: Rc::clone(&view),
+        });
+        if is_http_url(&restored_url) {
+            let _ = view.load_url(&restored_url);
+        }
+    }
+
+    let restored_active = {
+        let current = tabs.borrow();
+        current.get(saved_active_index.min(current.len().saturating_sub(1)))
+            .map(|tab| tab.id).unwrap_or(1)
+    };
+    active.set(restored_active);
+    let next_id = Rc::new(Cell::new(
+        tabs.borrow().iter().map(|tab| tab.id).max().unwrap_or(1).saturating_add(1)
+    ));
+    update_visibility(&tabs, restored_active);
+    persist_session(&tabs, &active, &library);
     refresh_adblock_filter(startup_prefs.clone(), &tabs, &shield_runtime);
 
     // Browser-Chrome ist eine separate lokale WebView über der Webseitenfläche.
@@ -3227,6 +3298,7 @@ fn main() -> wry::Result<()> {
     let preferences_for_ipc = Rc::clone(&preferences);
     let web_context_for_ipc = Rc::clone(&web_context);
     let shield_for_ipc = Rc::clone(&shield_runtime);
+    let library_for_ipc = Arc::clone(&library);
     let video_fullscreen_for_ipc = Rc::clone(&video_fullscreen);
     let restore_fullscreen_for_ipc = Rc::clone(&restore_fullscreen);
 
