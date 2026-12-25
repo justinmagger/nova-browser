@@ -239,6 +239,9 @@ impl BrowserLibrary {
             if download.status == "downloading" {
                 download.status = "interrupted".to_string();
                 download.finished_at = now_seconds();
+                download.size_bytes = fs::metadata(&download.path)
+                    .map(|metadata| metadata.len())
+                    .unwrap_or(download.size_bytes);
             }
         }
         data
@@ -486,9 +489,9 @@ impl BrowserLibrary {
                 }
             }
         }
-        if changed {
-            self.save();
-        }
+        // Keep byte counters in memory while a transfer is active. The
+        // completion callback persists the final size; this avoids syncing
+        // the complete local library file every polling interval.
         changed
     }
 
