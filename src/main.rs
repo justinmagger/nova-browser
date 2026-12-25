@@ -3939,7 +3939,7 @@ fn main() -> wry::Result<()> {
                     }
                 }
                 "get-library" => {
-                    send_library_to_chrome(&chrome_for_ipc, &library_for_ipc, value);
+                    sync_library_pages(&tabs_for_ipc, &library_for_ipc);
                 }
                 "bookmark-current" => {
                     let current = {
@@ -4013,22 +4013,37 @@ fn main() -> wry::Result<()> {
                 "show-download" => open_download_path(value, true),
                 "retry-download" => {
                     if is_http_url(value) {
-                        let active_view = {
-                            let current = tabs_for_ipc.borrow();
-                            current.iter().find(|tab| tab.id == active_for_ipc.get())
-                                .map(|tab| Rc::clone(&tab.view))
-                        };
-                        if let Some(view) = active_view {
-                            match view.load_url(value) {
-                                Ok(()) => set_status(
-                                    "Retrying download…",
-                                    &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc,
-                                ),
-                                Err(err) => set_status(
-                                    format!("Download retry failed: {err}"),
-                                    &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc,
-                                ),
-                            }
+                        let id = next_id_for_ipc.get();
+                        next_id_for_ipc.set(id.saturating_add(1));
+                        match create_tab(
+                            id,
+                            "Download retry".to_string(),
+                            value.to_string(),
+                            false,
+                            String::new(),
+                            &web_context_for_ipc,
+                            &fixed_for_ipc,
+                            &size_for_ipc,
+                            &tabs_for_ipc,
+                            &active_for_ipc,
+                            &chrome_for_ipc,
+                            &status_for_ipc,
+                            &preferences_for_ipc,
+                            &window_for_ipc,
+                            &fullscreen_for_ipc,
+                            &video_fullscreen_for_ipc,
+                            &restore_fullscreen_for_ipc,
+                            &shield_for_ipc,
+                            &library_for_ipc,
+                        ) {
+                            Ok(()) => set_status(
+                                "Retrying download in a new tab…",
+                                &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc,
+                            ),
+                            Err(err) => set_status(
+                                format!("Download retry failed: {err}"),
+                                &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc,
+                            ),
                         }
                     }
                 }
@@ -4072,7 +4087,7 @@ fn main() -> wry::Result<()> {
                             &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc,
                         );
                     }
-                    send_library_to_chrome(&chrome_for_ipc, &library_for_ipc, "closed");
+                    sync_library_pages(&tabs_for_ipc, &library_for_ipc);
                 }
                 "forget-permission" => {
                     if let Ok(payload) = serde_json::from_str::<Value>(value) {
@@ -4080,7 +4095,7 @@ fn main() -> wry::Result<()> {
                         let kind = payload.get("kind").and_then(Value::as_str).unwrap_or("");
                         if let Ok(mut data) = library_for_ipc.lock() { data.forget_permission(origin, kind); }
                     }
-                    send_library_to_chrome(&chrome_for_ipc, &library_for_ipc, "permissions");
+                    sync_library_pages(&tabs_for_ipc, &library_for_ipc);
                 }
                 "toggle-site-shield" => toggle_site_shield(
                     &tabs_for_ipc, &active_for_ipc, &preferences_for_ipc, &shield_for_ipc,
