@@ -80,7 +80,7 @@ Or use `./run.fish` (uses XWayland for the tested CachyOS Wayland setup when `DI
 
 ## Responsiveness
 
-The browser shell updates status text independently from the tab strip, reconciles tab buttons by stable IDs instead of recreating them on every synchronization, resizes only the active page WebView, and refreshes filter subscriptions off the UI thread.
+The browser shell updates status text independently from the tab strip, reconciles tab buttons by stable IDs instead of recreating them on every synchronization, resizes only the active page WebView, batches dynamic DOM fallback scans, and refreshes filter subscriptions off the UI thread.
 
 ## Persistent website sessions
 
