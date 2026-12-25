@@ -11,7 +11,7 @@ const files = [
 let checked = 0;
 for (const file of files) {
   const html = fs.readFileSync(file, "utf8");
-  const blocks = [...html.matchAll(/<script\\b[^>]*>([\\s\\S]*?)<\\/script>/gi)];
+  const blocks = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)];
   for (let index = 0; index < blocks.length; index += 1) {
     const source = blocks[index][1];
     if (!source.trim()) continue;
