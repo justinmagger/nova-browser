@@ -58,6 +58,10 @@ h1{text-align:center;font-size:clamp(48px,7vw,76px);letter-spacing:8px;margin:17
     <div class="section-head"><h2>Your quick access</h2><button class="section-action" id="add-home-shortcut">＋ Add tile</button></div>
     <div class="dynamic-grid" id="home-shortcuts-grid"></div>
   </section>
+  <section class="dynamic-section" id="home-open-tabs-section" hidden>
+    <div class="section-head"><h2>Open in other tabs</h2><span>Jump back into your session</span></div>
+    <div class="dynamic-grid" id="home-open-tabs-grid"></div>
+  </section>
   <section class="dynamic-section" id="home-frequent-section" hidden>
     <div class="section-head"><h2>Most visited</h2><span>Based on your local visits</span></div>
     <div class="dynamic-grid" id="home-frequent-grid"></div>
@@ -149,21 +153,25 @@ window.novaHomeData = function(payload) {
   const bookmarks=Array.isArray(payload.bookmarks)?payload.bookmarks:[];
   const recent=Array.isArray(payload.recent)?payload.recent:[];
   const frequent=Array.isArray(payload.frequent)?payload.frequent:[];
+  const openTabs=Array.isArray(payload.openTabs)?payload.openTabs:[];
   const shortcuts=Array.isArray(payload.shortcuts)?payload.shortcuts:[];
   const bookmarkSection=document.getElementById('home-bookmarks-section');
   const recentSection=document.getElementById('home-recent-section');
   const frequentSection=document.getElementById('home-frequent-section');
+  const openTabsSection=document.getElementById('home-open-tabs-section');
   const bookmarkGrid=document.getElementById('home-bookmarks-grid');
   const recentGrid=document.getElementById('home-recent-grid');
   const frequentGrid=document.getElementById('home-frequent-grid');
+  const openTabsGrid=document.getElementById('home-open-tabs-grid');
   const shortcutGrid=document.getElementById('home-shortcuts-grid');
-  bookmarkGrid.replaceChildren();recentGrid.replaceChildren();frequentGrid.replaceChildren();shortcutGrid.replaceChildren();
+  bookmarkGrid.replaceChildren();recentGrid.replaceChildren();frequentGrid.replaceChildren();openTabsGrid.replaceChildren();shortcutGrid.replaceChildren();
   window.__novaHomeShortcuts=shortcuts;
   shortcuts.forEach(item=>appendHomeCard(shortcutGrid,String(item.title||item.url),String(item.url),String(item.url),()=>sendHomeAction('remove-shortcut',{url:item.url})));
   bookmarks.forEach(item=>appendHomeCard(bookmarkGrid,String(item.title||item.url),String(item.folder||'Bookmark'),String(item.url)));
   recent.forEach(item=>appendHomeCard(recentGrid,String(item.title||item.url),String(item.url),String(item.url)));
   frequent.forEach(item=>appendHomeCard(frequentGrid,String(item.title||item.url),String(item.visit_count||1)+' visits · '+String(item.url),String(item.url)));
-  bookmarkSection.hidden=bookmarks.length===0;recentSection.hidden=recent.length===0;frequentSection.hidden=frequent.length===0;
+  openTabs.forEach(item=>appendHomeCard(openTabsGrid,String(item.title||item.url),'Currently open · '+String(item.url),String(item.url)));
+  bookmarkSection.hidden=bookmarks.length===0;recentSection.hidden=recent.length===0;frequentSection.hidden=frequent.length===0;openTabsSection.hidden=openTabs.length===0;
 };
 if(window.ipc&&typeof window.ipc.postMessage==='function')
   window.ipc.postMessage(JSON.stringify({action:'home-ready',value:''}));
