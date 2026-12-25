@@ -162,19 +162,36 @@ window.novaSync = function(state) {
   if (current === 'nova://start') address.value = '';
   const status = document.getElementById('status');
   status.textContent = String(state.status || NOVA_TRANSLATIONS[document.documentElement.lang]['chrome.ready'] || NOVA_TRANSLATIONS.en['chrome.ready']).replace(/\s+/g, ' ').slice(0, 100);
-  tabsElement.replaceChildren();
-  for (const tab of (Array.isArray(state.tabs) ? state.tabs : [])) {
-    const button = document.createElement('button');
+  // Reconcile tab buttons by stable id instead of destroying and recreating
+  // the entire strip for every title/address/status synchronization.
+  const existing = new Map(Array.from(tabsElement.children, button => [button.dataset.tabId, button]));
+  const nextTabs = Array.isArray(state.tabs) ? state.tabs : [];
+  const closeLabel = (NOVA_TRANSLATIONS[document.documentElement.lang]||NOVA_TRANSLATIONS.en)['chrome.close_tab']||NOVA_TRANSLATIONS.en['chrome.close_tab'];
+  nextTabs.forEach((tab, index) => {
+    const tabId = String(tab.id);
+    const label = String(tab.title || 'Neuer Tab');
+    let button = existing.get(tabId);
+    if (!button) {
+      button = document.createElement('button');
+      button.dataset.tabId = tabId;
+      const favicon = document.createElement('span'); favicon.className = 'favicon'; favicon.textContent = 'N';
+      const title = document.createElement('span'); title.className = 'tab-title';
+      const close = document.createElement('span'); close.className = 'close'; close.textContent = '×';
+      close.addEventListener('click', event => { event.stopPropagation(); send('activate-tab', tabId); send('close-tab'); });
+      button.append(favicon, title, close);
+      button.addEventListener('click', () => send('activate-tab', tabId));
+    }
     button.className = 'tab' + (tab.active ? ' active' : '');
-    button.title = String(tab.title || 'Neuer Tab');
-    const favicon = document.createElement('span'); favicon.className = 'favicon'; favicon.textContent = 'N';
-    const title = document.createElement('span'); title.className = 'tab-title'; title.textContent = String(tab.title || 'Neuer Tab');
-    const close = document.createElement('span'); close.className = 'close'; close.textContent = '×'; close.title = (NOVA_TRANSLATIONS[document.documentElement.lang]||NOVA_TRANSLATIONS.en)['chrome.close_tab']||NOVA_TRANSLATIONS.en['chrome.close_tab'];
-    close.addEventListener('click', (event) => { event.stopPropagation(); send('activate-tab', String(tab.id)); send('close-tab'); });
-    button.append(favicon, title, close);
-    button.addEventListener('click', () => send('activate-tab', String(tab.id)));
-    tabsElement.append(button);
-  }
+    button.title = label;
+    const title = button.querySelector('.tab-title');
+    if (title && title.textContent !== label) title.textContent = label;
+    const close = button.querySelector('.close');
+    if (close && close.title !== closeLabel) close.title = closeLabel;
+    const atPosition = tabsElement.children[index];
+    if (atPosition !== button) tabsElement.insertBefore(button, atPosition || null);
+    existing.delete(tabId);
+  });
+  for (const stale of existing.values()) stale.remove();
 };
 window.addEventListener('keydown', (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'l') { event.preventDefault(); address.focus(); address.select(); }
