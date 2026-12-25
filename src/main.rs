@@ -841,8 +841,32 @@ fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
   if (window.WebSocket) {{ const Native=window.WebSocket; try{{window.WebSocket=new Proxy(Native,{{construct(target,args,newTarget){{if(state.shouldBlock(args[0]))throw new DOMException('Blocked by NOVA Shield','SecurityError');return Reflect.construct(target,args,newTarget);}}}});}}catch(_){{}} }}
   if (window.EventSource) {{ const Native=window.EventSource; try{{window.EventSource=new Proxy(Native,{{construct(target,args,newTarget){{if(state.shouldBlock(args[0]))throw new DOMException('Blocked by NOVA Shield','SecurityError');return Reflect.construct(target,args,newTarget);}}}});}}catch(_){{}} }}
   if (window.MutationObserver && document) {{
-    const observer=new MutationObserver(records=>{{for(const record of records){{if(record.type==='attributes')state.inspect(record.target);for(const node of record.addedNodes||[])state.scan(node);}}}});
-    observer.observe(document,{{subtree:true,childList:true,attributes:true,attributeFilter:['src','href']}});
+    // Batch dynamic DOM scans instead of recursively walking every inserted
+    // subtree inside each mutation callback. Native request filtering remains
+    // the immediate layer; this bounded scan is only a fallback.
+    const pendingNodes = new Set();
+    let scanTimer = 0;
+    const flushPendingScans = () => {{
+      scanTimer = 0;
+      let processed = 0;
+      for (const node of pendingNodes) {{
+        pendingNodes.delete(node);
+        state.scan(node);
+        processed += 1;
+        if (processed >= 80) break;
+      }}
+      if (pendingNodes.size && !scanTimer) scanTimer = setTimeout(flushPendingScans, 60);
+    }};
+    const observer = new MutationObserver(records => {{
+      for (const record of records) {{
+        if (record.type === 'attributes') state.inspect(record.target);
+        for (const node of record.addedNodes || []) {{
+          if (pendingNodes.size < 500) pendingNodes.add(node);
+        }}
+      }}
+      if (pendingNodes.size && !scanTimer) scanTimer = setTimeout(flushPendingScans, 50);
+    }});
+    observer.observe(document, {{subtree:true, childList:true, attributes:true, attributeFilter:['src','href']}});
     state.scan(document);
   }}
   // Ask the native adblock-rust engine for URL-specific and generic cosmetic
