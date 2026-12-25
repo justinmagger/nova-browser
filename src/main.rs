@@ -3066,19 +3066,14 @@ fn make_page_view(
                             }
                             "reopen-closed" => {
                                 let requested_url = payload.get("url").and_then(Value::as_str).unwrap_or("");
-                                let closed = library_for_page_ipc.lock().ok().and_then(|mut data| {
-                                    if requested_url.is_empty() {
-                                        data.take_last_closed_tab()
-                                    } else {
-                                        data.take_closed_tab(requested_url)
-                                    }
-                                });
-                                if let Some(closed) = closed {
-                                    navigate_tab(id, &closed.url, &tabs_for_page_ipc, &active_for_page_ipc,
-                                        &chrome_for_page_ipc, &status_for_page_ipc, &prefs_for_page_ipc,
-                                        &library_for_page_ipc);
-                                    return;
+                                if let (Some(chrome_view), Ok(encoded)) = (
+                                    chrome_for_page_ipc.borrow().clone(),
+                                    serde_json::to_string(requested_url),
+                                ) {
+                                    let script = format!("window.novaHostAction && window.novaHostAction('reopen-closed', {encoded});");
+                                    let _ = chrome_view.evaluate_script(&script);
                                 }
+                                return;
                             }
                             _ => {}
                         }
@@ -3993,6 +3988,69 @@ fn main() -> wry::Result<()> {
                 }
                 "open-download" => open_download_path(value, false),
                 "show-download" => open_download_path(value, true),
+                "retry-download" => {
+                    if is_http_url(value) {
+                        let active_view = {
+                            let current = tabs_for_ipc.borrow();
+                            current.iter().find(|tab| tab.id == active_for_ipc.get())
+                                .map(|tab| Rc::clone(&tab.view))
+                        };
+                        if let Some(view) = active_view {
+                            match view.load_url(value) {
+                                Ok(()) => set_status(
+                                    "Retrying download…",
+                                    &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc,
+                                ),
+                                Err(err) => set_status(
+                                    format!("Download retry failed: {err}"),
+                                    &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc,
+                                ),
+                            }
+                        }
+                    }
+                }
+                "reopen-closed" => {
+                    let closed = library_for_ipc.lock().ok().and_then(|mut data| {
+                        if value.trim().is_empty() {
+                            data.take_last_closed_tab()
+                        } else {
+                            data.take_closed_tab(value.trim())
+                        }
+                    });
+                    if let Some(closed) = closed {
+                        let id = next_id_for_ipc.get();
+                        next_id_for_ipc.set(id.saturating_add(1));
+                        if let Err(err) = create_tab(
+                            id,
+                            closed.title,
+                            closed.url,
+                            closed.pinned,
+                            closed.group,
+                            &web_context_for_ipc,
+                            &fixed_for_ipc,
+                            &size_for_ipc,
+                            &tabs_for_ipc,
+                            &active_for_ipc,
+                            &chrome_for_ipc,
+                            &status_for_ipc,
+                            &preferences_for_ipc,
+                            &window_for_ipc,
+                            &fullscreen_for_ipc,
+                            &video_fullscreen_for_ipc,
+                            &restore_fullscreen_for_ipc,
+                            &shield_for_ipc,
+                            &library_for_ipc,
+                        ) {
+                            warn!("Recently closed tab could not be restored: {err}");
+                        }
+                    } else {
+                        set_status(
+                            "No recently closed tab to restore",
+                            &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc,
+                        );
+                    }
+                    send_library_to_chrome(&chrome_for_ipc, &library_for_ipc, "closed");
+                }
                 "forget-permission" => {
                     if let Ok(payload) = serde_json::from_str::<Value>(value) {
                         let origin = payload.get("origin").and_then(Value::as_str).unwrap_or("");
