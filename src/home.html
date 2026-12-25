@@ -92,7 +92,8 @@ homeInput.addEventListener('input', () => {
       window.ipc.postMessage(JSON.stringify({action:'search-suggestions',value:query}));
   }, 280);
 });
-window.novaHomeSuggestions = function(items) {
+window.novaHomeSuggestions = function(items, query) {
+  if (homeInput.value.trim() !== String(query || '')) return;
   homeSuggestions.replaceChildren();
   (Array.isArray(items)?items:[]).slice(0,8).forEach(item => {
     const button=document.createElement('button');button.type='button';button.className='home-suggestion';button.textContent=String(item);
