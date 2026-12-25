@@ -12,6 +12,7 @@ const MAX_BOOKMARKS: usize = 2_000;
 const MAX_SEARCH_HISTORY: usize = 250;
 const MAX_DOWNLOADS: usize = 500;
 const MAX_CLOSED_TABS: usize = 40;
+const MAX_HOME_SHORTCUTS: usize = 16;
 
 fn now_seconds() -> u64 {
     SystemTime::now()
@@ -61,6 +62,7 @@ pub struct HistoryEntry {
     pub url: String,
     pub title: String,
     pub visited_at: u64,
+    pub visit_count: u32,
 }
 
 impl Default for HistoryEntry {
@@ -69,6 +71,25 @@ impl Default for HistoryEntry {
             url: String::new(),
             title: String::new(),
             visited_at: now_seconds(),
+            visit_count: 1,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HomeShortcut {
+    pub title: String,
+    pub url: String,
+    pub created_at: u64,
+}
+
+impl Default for HomeShortcut {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            url: String::new(),
+            created_at: now_seconds(),
         }
     }
 }
@@ -166,6 +187,7 @@ pub struct BrowserLibrary {
     pub folders: Vec<String>,
     pub history: Vec<HistoryEntry>,
     pub search_history: Vec<String>,
+    pub home_shortcuts: Vec<HomeShortcut>,
     pub downloads: Vec<DownloadEntry>,
     pub closed_tabs: Vec<ClosedTab>,
     pub permissions: Vec<SitePermission>,
@@ -180,6 +202,7 @@ impl Default for BrowserLibrary {
             folders: vec!["All bookmarks".to_string()],
             history: Vec::new(),
             search_history: Vec::new(),
+            home_shortcuts: Vec::new(),
             downloads: Vec::new(),
             closed_tabs: Vec::new(),
             permissions: Vec::new(),
@@ -201,7 +224,12 @@ impl BrowserLibrary {
         data.session_tabs.retain(|tab| tab.url == "nova://start" || is_http_url(&tab.url));
         data.session_tabs.truncate(50);
         data.history.retain(|entry| is_http_url(&entry.url));
+        for entry in &mut data.history {
+            entry.visit_count = entry.visit_count.max(1);
+        }
         data.bookmarks.retain(|entry| is_http_url(&entry.url));
+        data.home_shortcuts.retain(|entry| is_http_url(&entry.url));
+        data.home_shortcuts.truncate(MAX_HOME_SHORTCUTS);
         data.closed_tabs.retain(|entry| is_http_url(&entry.url));
         data.history.truncate(MAX_HISTORY);
         data.bookmarks.truncate(2_000);
@@ -326,6 +354,10 @@ impl BrowserLibrary {
         if !is_http_url(url) {
             return;
         }
+        let previous_count = self.history.iter()
+            .find(|entry| entry.url == url)
+            .map(|entry| entry.visit_count)
+            .unwrap_or(0);
         self.history.retain(|entry| entry.url != url);
         self.history.insert(
             0,
@@ -333,10 +365,47 @@ impl BrowserLibrary {
                 url: url.to_string(),
                 title: title.chars().take(240).collect(),
                 visited_at: now_seconds(),
+                visit_count: previous_count.saturating_add(1).max(1),
             },
         );
         self.history.truncate(MAX_HISTORY);
         self.save();
+    }
+
+    pub fn add_home_shortcut(&mut self, title: &str, url: &str) -> bool {
+        let title = title.trim();
+        let url = url.trim();
+        if title.is_empty() || title.len() > 80 || !is_http_url(url) {
+            return false;
+        }
+        if let Some(item) = self.home_shortcuts.iter_mut().find(|item| item.url == url) {
+            item.title = title.to_string();
+        } else {
+            if self.home_shortcuts.len() >= MAX_HOME_SHORTCUTS {
+                return false;
+            }
+            self.home_shortcuts.insert(0, HomeShortcut {
+                title: title.to_string(),
+                url: url.to_string(),
+                created_at: now_seconds(),
+            });
+        }
+        self.save();
+        true
+    }
+
+    pub fn remove_home_shortcut(&mut self, url: &str) {
+        self.home_shortcuts.retain(|item| item.url != url);
+        self.save();
+    }
+
+    pub fn frequent_sites(&self, limit: usize) -> Vec<HistoryEntry> {
+        let mut items = self.history.clone();
+        items.sort_by(|left, right| {
+            right.visit_count.cmp(&left.visit_count)
+                .then_with(|| right.visited_at.cmp(&left.visited_at))
+        });
+        items.into_iter().take(limit.min(8)).collect()
     }
 
     pub fn clear_history(&mut self) {
@@ -539,6 +608,8 @@ impl BrowserLibrary {
         json!({
             "bookmarks": self.bookmarks.iter().take(12).collect::<Vec<_>>(),
             "recent": self.history.iter().take(8).collect::<Vec<_>>(),
+            "frequent": self.frequent_sites(8),
+            "shortcuts": self.home_shortcuts,
             "folders": self.folders,
         })
     }
@@ -568,6 +639,20 @@ mod tests {
         assert_eq!(data.session_tabs.len(), 1);
         assert_eq!(data.session_tabs[0].url, "nova://start");
         assert_eq!(data.folders, vec!["All bookmarks"]);
+    }
+
+    #[test]
+    fn custom_shortcuts_require_http_urls_and_have_visit_counts() {
+        let mut data = BrowserLibrary::default();
+        assert!(data.add_home_shortcut("Docs", "https://docs.example.com"));
+        assert!(!data.add_home_shortcut("Bad", "javascript:alert(1)"));
+        data.record_history("https://docs.example.com", "Docs");
+        data.record_history("https://other.example.com", "Other");
+        data.record_history("https://docs.example.com", "Docs");
+        assert_eq!(data.frequent_sites(1)[0].url, "https://docs.example.com");
+        assert_eq!(data.frequent_sites(1)[0].visit_count, 2);
+        data.remove_home_shortcut("https://docs.example.com");
+        assert!(data.home_shortcuts.is_empty());
     }
 
     #[test]
