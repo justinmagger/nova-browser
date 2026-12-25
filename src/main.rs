@@ -1849,39 +1849,68 @@ fn search_suggestions(query: &str, library: &SharedLibrary) -> Vec<String> {
     if query.is_empty() || query.len() > 120 {
         return Vec::new();
     }
-    let mut suggestions = library
+    library
         .lock()
         .map(|data| data.suggestions(query))
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter()
+        .take(8)
+        .collect()
+}
 
-    // SearXNG's optional autocomplete endpoint augments the local history.
-    // It is local-only; NOVA never forwards suggestions to a third-party engine.
+fn remote_search_suggestions(query: String) -> Vec<String> {
+    let query = query.trim().to_string();
+    if query.is_empty() || query.len() > 120 {
+        return Vec::new();
+    }
+
+    // Only contact the local NOVA Search/SearXNG service, never a third party.
+    // This function is called from a worker thread so an unavailable local
+    // service cannot stall GTK/WebKit's main loop while a user is typing.
     let base = std::env::var("NOVA_SEARCH_URL")
         .unwrap_or_else(|_| "http://127.0.0.1:8080".to_string());
     let endpoint = format!("{}/autocompleter", base.trim_end_matches('/'));
     let remote = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_millis(650))
+        .timeout(Duration::from_millis(900))
         .user_agent("NOVA Browser/0.5.0")
         .build()
         .ok()
-        .and_then(|client| client.get(endpoint).query(&[("q", query)]).send().ok())
+        .and_then(|client| client.get(endpoint).query(&[("q", &query)]).send().ok())
         .filter(|response| response.status().is_success())
         .and_then(|response| response.json::<Value>().ok())
         .and_then(|value| value.as_array().cloned())
         .unwrap_or_default();
 
+    let mut suggestions = Vec::new();
     for item in remote {
         let value = item.as_str().or_else(|| item.get("value").and_then(Value::as_str));
         if let Some(value) = value {
             let value = value.trim();
-            if !value.is_empty() && value.len() <= 160 && !suggestions.iter().any(|entry| entry == value) {
+            if !value.is_empty()
+                && value.len() <= 160
+                && !suggestions.iter().any(|entry| entry == value)
+            {
                 suggestions.push(value.to_string());
             }
         }
-        if suggestions.len() >= 8 { break; }
+        if suggestions.len() >= 8 {
+            break;
+        }
     }
-    suggestions.truncate(8);
     suggestions
+}
+
+fn merge_search_suggestions(mut local: Vec<String>, remote: Vec<String>) -> Vec<String> {
+    for value in remote {
+        if !local.iter().any(|entry| entry == &value) {
+            local.push(value);
+        }
+        if local.len() >= 8 {
+            break;
+        }
+    }
+    local.truncate(8);
+    local
 }
 
 fn send_library_to_chrome(chrome: &SharedChrome, library: &SharedLibrary, section: &str) {
@@ -2917,19 +2946,61 @@ fn make_page_view(
                         }
                     }
                     "search-suggestions" => {
-                        let query = message.get("value").and_then(Value::as_str).unwrap_or("");
-                        let suggestions = search_suggestions(query, &library_for_page_ipc);
-                        if let (Some((view, page_url)), Ok(encoded)) = (
-                            page_view_and_url_for_id(&tabs_for_page_ipc, id),
-                            serde_json::to_string(&suggestions),
-                        ) {
+                        let query = message.get("value").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                        let suggestions = search_suggestions(&query, &library_for_page_ipc);
+                        if let Some((view, page_url)) = page_view_and_url_for_id(&tabs_for_page_ipc, id) {
                             let function = if page_url == HOME_URL {
                                 "novaHomeSuggestions"
                             } else {
                                 "novaSearchSuggestions"
                             };
-                            let script = format!("window.{function} && window.{function}({encoded});");
-                            let _ = view.evaluate_script(&script);
+                            if let Ok(encoded) = serde_json::to_string(&suggestions) {
+                                let query_json = serde_json::to_string(&query).unwrap_or_else(|_| "\"".to_string());
+                                let script = format!("window.{function} && window.{function}({encoded}, {query_json});");
+                                let _ = view.evaluate_script(&script);
+                            }
+
+                            // SearXNG autocomplete is optional and intentionally asynchronous.
+                            let (sender, receiver) = std::sync::mpsc::channel();
+                            let worker_query = query.clone();
+                            if std::thread::Builder::new()
+                                .name("nova-search-suggestions".to_string())
+                                .spawn(move || {
+                                    let remote = remote_search_suggestions(worker_query);
+                                    let _ = sender.send(remote);
+                                })
+                                .is_ok()
+                            {
+                                let view_for_remote = Rc::clone(&view);
+                                let tabs_for_remote = Rc::clone(&tabs_for_page_ipc);
+                                let original_page_url = page_url.clone();
+                                let query_for_remote = query.clone();
+                                glib::timeout_add_local(Duration::from_millis(40), move || {
+                                    match receiver.try_recv() {
+                                        Ok(remote) => {
+                                            let still_same_page = {
+                                                let current = tabs_for_remote.borrow();
+                                                current.iter().find(|tab| tab.id == id)
+                                                    .map(|tab| tab.url == original_page_url)
+                                                    .unwrap_or(false)
+                                            };
+                                            if still_same_page {
+                                                let merged = merge_search_suggestions(suggestions, remote);
+                                                if let (Ok(encoded), Ok(query_json)) = (
+                                                    serde_json::to_string(&merged),
+                                                    serde_json::to_string(&query_for_remote),
+                                                ) {
+                                                    let script = format!("window.{function} && window.{function}({encoded}, {query_json});");
+                                                    let _ = view_for_remote.evaluate_script(&script);
+                                                }
+                                            }
+                                            glib::ControlFlow::Break
+                                        }
+                                        Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                                        Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+                                    }
+                                });
+                            }
                         }
                     }
                     "nova-cosmetic-resources" => {
@@ -3610,11 +3681,48 @@ fn main() -> wry::Result<()> {
                     );
                 }
                 "search-suggestions" => {
-                    let suggestions = search_suggestions(value, &library_for_ipc);
-                    if let Ok(encoded) = serde_json::to_string(&suggestions) {
-                        if let Some(view) = chrome_for_ipc.borrow().clone() {
-                            let script = format!("window.novaSuggestions && window.novaSuggestions({encoded});");
+                    let query = value.trim().to_string();
+                    let suggestions = search_suggestions(&query, &library_for_ipc);
+                    if let Some(view) = chrome_for_ipc.borrow().clone() {
+                        if let (Ok(encoded), Ok(query_json)) = (
+                            serde_json::to_string(&suggestions),
+                            serde_json::to_string(&query),
+                        ) {
+                            let script = format!("window.novaSuggestions && window.novaSuggestions({encoded}, {query_json});");
                             let _ = view.evaluate_script(&script);
+                        }
+
+                        let (sender, receiver) = std::sync::mpsc::channel();
+                        let worker_query = query.clone();
+                        if std::thread::Builder::new()
+                            .name("nova-chrome-search-suggestions".to_string())
+                            .spawn(move || {
+                                let remote = remote_search_suggestions(worker_query);
+                                let _ = sender.send(remote);
+                            })
+                            .is_ok()
+                        {
+                            let chrome_for_remote = Rc::clone(&chrome_for_ipc);
+                            glib::timeout_add_local(Duration::from_millis(40), move || {
+                                match receiver.try_recv() {
+                                    Ok(remote) => {
+                                        let merged = merge_search_suggestions(suggestions, remote);
+                                        if let (Ok(encoded), Ok(query_json)) = (
+                                            serde_json::to_string(&merged),
+                                            serde_json::to_string(&query),
+                                        ) {
+                                            let chrome_view = { chrome_for_remote.borrow().clone() };
+                                            if let Some(view) = chrome_view {
+                                                let script = format!("window.novaSuggestions && window.novaSuggestions({encoded}, {query_json});");
+                                                let _ = view.evaluate_script(&script);
+                                            }
+                                        }
+                                        glib::ControlFlow::Break
+                                    }
+                                    Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                                    Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+                                }
+                            });
                         }
                     }
                 }
