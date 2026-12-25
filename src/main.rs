@@ -2182,6 +2182,7 @@ fn navigate_tab(
     chrome: &SharedChrome,
     status: &SharedStatus,
     prefs: &SharedPrefs,
+    library: &SharedLibrary,
 ) {
     let language = { prefs.borrow().language.clone() };
     let target = match resolve_address_localized(input, &language) {
@@ -2215,6 +2216,7 @@ fn navigate_tab(
                 if let Some(tab) = tabs.borrow_mut().iter_mut().find(|tab| tab.id == id) {
                     tab.url = url.to_string();
                 }
+                persist_session(tabs, active, library);
                 set_status(
                     format!(
                         "{} {}",
@@ -2228,7 +2230,11 @@ fn navigate_tab(
                 );
             }
         }
-        AddressTarget::Search(query) => match search_with_nova(&query) {
+        AddressTarget::Search(query) => {
+            if let Ok(mut data) = library.lock() {
+                data.record_search(&query);
+            }
+            match search_with_nova(&query) {
             Ok(results) => {
                 let html = search_page_html(&query, &results, &language);
                 if let Err(err) = view.load_html(&html) {
@@ -2248,6 +2254,7 @@ fn navigate_tab(
                     tab.title = format!("{} – NOVA Search", query);
                     tab.url = query.clone();
                 }
+                persist_session(tabs, active, library);
                 set_status(
                     format!(
                         "NOVA Search · {} {}",
@@ -2277,6 +2284,7 @@ fn navigate_tab(
                     status,
                 );
                 warn!("NOVA Search failed: {err}");
+            }
             }
         },
     }
