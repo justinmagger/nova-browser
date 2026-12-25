@@ -3689,6 +3689,7 @@ fn main() -> wry::Result<()> {
                                     view,
                                 });
                                 active_for_ipc.set(id);
+                                persist_session(&tabs_for_ipc, &active_for_ipc, &library_for_ipc);
                                 set_status(
                                     localized_text(
                                         &settings_snapshot.language,
@@ -3767,6 +3768,7 @@ fn main() -> wry::Result<()> {
                                 view,
                             });
                             active_for_ipc.set(id);
+                            persist_session(&tabs_for_ipc, &active_for_ipc, &library_for_ipc);
                             let language = { preferences_for_ipc.borrow().language.clone() };
                             set_status(
                                 localized_text(&language, "status.new_tab_opened"),
@@ -3807,6 +3809,19 @@ fn main() -> wry::Result<()> {
                 }
                 "close-tab" => {
                     let id = active_for_ipc.get();
+                    let closing = {
+                        let current = tabs_for_ipc.borrow();
+                        current.iter().find(|tab| tab.id == id).map(|tab| ClosedTab {
+                            url: tab.url.clone(),
+                            title: tab.title.clone(),
+                            closed_at: 0,
+                            pinned: tab.pinned,
+                            group: tab.group.clone(),
+                        })
+                    };
+                    if let Some(closed) = closing {
+                        if let Ok(mut data) = library_for_ipc.lock() { data.record_closed_tab(closed); }
+                    }
                     let len = tabs_for_ipc.borrow().len();
                     if len <= 1 {
                         let only_view = tabs_for_ipc
@@ -3852,6 +3867,7 @@ fn main() -> wry::Result<()> {
                         }
                     }
                     let language = { preferences_for_ipc.borrow().language.clone() };
+                    persist_session(&tabs_for_ipc, &active_for_ipc, &library_for_ipc);
                     set_status(
                         localized_text(&language, "status.tab_closed"),
                         &chrome_for_ipc,
