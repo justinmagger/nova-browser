@@ -26,7 +26,7 @@ body{padding:34px clamp(18px,4vw,48px) 56px}.wrap{max-width:1120px;margin:0 auto
 <button class="tab active" data-section="bookmarks">Bookmarks</button><button class="tab" data-section="history">History</button><button class="tab" data-section="downloads">Downloads</button><button class="tab" data-section="closed">Recently closed</button><button class="tab" data-section="permissions">Site permissions</button>
 </nav>
 <section class="metrics" id="metrics"></section>
-<div class="toolbar"><input id="filter" class="filter" placeholder="Filter this section…" autocomplete="off"><button id="refresh" class="action">Refresh</button></div>
+<div class="toolbar"><input id="filter" class="filter" placeholder="Filter this section…" autocomplete="off"><button id="clear-section" class="action danger" hidden>Clear section</button><button id="refresh" class="action">Refresh</button></div>
 <section class="panel"><div class="panel-head"><strong id="section-title">Bookmarks</strong><span id="section-count"></span></div><div id="folder-form" class="folder-form" hidden><input id="folder-name" placeholder="New folder name"><button id="add-folder" class="action primary">Create folder</button></div><div id="rows" class="rows"><div class="empty">Loading your library…</div></div><div class="hint" id="hint">Bookmarks, visits and browser records are stored in your local NOVA data directory.</div></section>
 </main>
 <script>
@@ -65,7 +65,7 @@ if(section==="bookmarks"){
 }else if(section==="closed"){
  items=data.closed_tabs.filter(x=>(x.title+" "+x.url).toLowerCase().includes(q));
  for(const item of items){rows.append(row(item.title,item.url+" · "+formatDate(item.closed_at),"↶",[
- {label:"Reopen",cls:"primary",run:()=>send("reopen-closed")},
+ {label:"Reopen",cls:"primary",run:()=>send("reopen-closed",{url:item.url})},
  ]));}
  $("hint").textContent="Recently closed tabs are kept locally and survive browser restarts.";
 }else if(section==="permissions"){
@@ -81,6 +81,9 @@ $("section-count").textContent=items.length+" items";
 window.novaLibraryRender=function(payload,nextSection){if(payload&&typeof payload==="object")data=payload;section=nextSection||section;document.querySelectorAll(".tab").forEach(button=>button.classList.toggle("active",button.dataset.section===section));$("filter").value="";render();};
 document.querySelectorAll(".tab").forEach(button=>button.addEventListener("click",()=>{section=button.dataset.section;request();}));
 $("filter").addEventListener("input",render);$("refresh").addEventListener("click",request);
+$("clear-section").addEventListener("click",()=>{if(section==="history")send("clear-history");if(section==="downloads")send("clear-downloads");});
+const originalRender=window.novaLibraryRender;
+window.novaLibraryRender=function(payload,nextSection){originalRender(payload,nextSection);$("clear-section").hidden=!(section==="history"||section==="downloads");};
 $("add-folder").addEventListener("click",()=>{const name=$("folder-name").value.trim();if(name){send("add-folder",{name});$("folder-name").value="";}});
 $("folder-name").addEventListener("keydown",event=>{if(event.key==="Enter")$("add-folder").click();});
 request();
