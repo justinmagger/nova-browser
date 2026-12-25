@@ -2707,6 +2707,8 @@ fn select_tab(
     chrome: &SharedChrome,
     status: &SharedStatus,
     prefs: &SharedPrefs,
+    size: &SharedSize,
+    video_fullscreen: &Rc<Cell<bool>>,
 ) {
     let tab_exists = {
         let current_tabs = tabs.borrow();
@@ -2715,6 +2717,7 @@ fn select_tab(
     if tab_exists {
         active.set(id);
         update_visibility(tabs, id);
+        resize_webviews(size.get(), chrome, tabs, active, video_fullscreen);
         let language = { prefs.borrow().language.clone() };
         *status.borrow_mut() = localized_text(&language, "status.tab_switched");
         sync_chrome(chrome, tabs, active, status);
@@ -3154,6 +3157,8 @@ fn main() -> wry::Result<()> {
                             &chrome_for_ipc,
                             &status_for_ipc,
                             &preferences_for_ipc,
+                            &size_for_ipc,
+                            &video_fullscreen_for_ipc,
                         );
                     }
                 }
@@ -3194,6 +3199,13 @@ fn main() -> wry::Result<()> {
 
                             active_for_ipc.set(new_id);
                             update_visibility(&tabs_for_ipc, new_id);
+                            resize_webviews(
+                                size_for_ipc.get(),
+                                &chrome_for_ipc,
+                                &tabs_for_ipc,
+                                &active_for_ipc,
+                                &video_fullscreen_for_ipc,
+                            );
                         }
                     }
                     let language = { preferences_for_ipc.borrow().language.clone() };
