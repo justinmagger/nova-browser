@@ -1667,7 +1667,7 @@ fn page_ipc_action_allowed(raw_page_url: &str, action: &str) -> bool {
     match action {
         "nova-cosmetic-resources" | "nova-cosmetic-generic" => is_web_page,
         "search" | "search-suggestions" => is_internal_search_page,
-        "home-ready" | "home-action" => is_home_page,
+        "home-ready" | "home-action" | "activate-tab" => is_home_page,
         "library-ready" | "library-action" => is_library_page,
         "set-preference"
         | "set-adblock-mode"
@@ -1938,7 +1938,7 @@ fn home_payload_for_tab(
         let current = tabs.borrow();
         current.iter()
             .filter(|tab| tab.id != current_id && is_http_url(&tab.url))
-            .map(|tab| (tab.id, json!({"title": tab.title, "url": tab.url})))
+            .map(|tab| (tab.id, json!({"id": tab.id, "title": tab.title, "url": tab.url})))
             .collect::<Vec<_>>()
     };
     open_tabs.sort_by(|left, right| right.0.cmp(&left.0));
@@ -2990,6 +2990,8 @@ fn make_page_view(
             let prefs_for_page_ipc = Rc::clone(prefs);
             let shield_for_page_ipc = Rc::clone(shield);
             let library_for_page_ipc = Arc::clone(library);
+            let size_for_page_ipc = Rc::clone(size);
+            let video_fullscreen_for_page_ipc = Rc::clone(video_fullscreen);
             move |request| {
                 let message: Value = match serde_json::from_str(request.body()) {
                     Ok(value) => value,
@@ -3057,6 +3059,22 @@ fn make_page_view(
                         ) {
                             let script = format!("window.novaHomeData && window.novaHomeData({encoded});");
                             let _ = view.evaluate_script(&script);
+                        }
+                    }
+                    "activate-tab" => {
+                        let requested_id = message.get("value").and_then(Value::as_str)
+                            .and_then(|value| value.parse::<u64>().ok());
+                        if let Some(requested_id) = requested_id {
+                            select_tab(
+                                requested_id,
+                                &tabs_for_page_ipc,
+                                &active_for_page_ipc,
+                                &chrome_for_page_ipc,
+                                &status_for_page_ipc,
+                                &prefs_for_page_ipc,
+                                &size_for_page_ipc,
+                                &video_fullscreen_for_page_ipc,
+                            );
                         }
                     }
                     "library-ready" => {
@@ -4608,6 +4626,7 @@ fn main() -> wry::Result<()> {
                 &active_for_ipc,
                 &preferences_for_ipc,
             );
+            sync_home_pages(&tabs_for_ipc, &library_for_ipc);
         })
         .build_gtk(&fixed)?;
 
