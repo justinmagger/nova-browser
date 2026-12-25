@@ -684,7 +684,7 @@ fn sanitize_custom_filter_rules(raw: &str) -> String {
         if line.is_empty() || line.len() > MAX_CUSTOM_FILTER_LINE_BYTES {
             continue;
         }
-        if line.chars().any(|character| character.is_control() && character != '\\t') {
+        if line.chars().any(|character| character.is_control() && character != '\t') {
             continue;
         }
         let is_comment = line.starts_with('!');
@@ -702,7 +702,7 @@ fn sanitize_custom_filter_rules(raw: &str) -> String {
             break;
         }
         output.push_str(line);
-        output.push('\\n');
+        output.push('\n');
     }
     output
 }
@@ -3515,21 +3515,21 @@ mod tests {
     #[test]
     fn custom_filter_rules_keep_abp_syntax_and_drop_unrelated_content() {
         let sanitized = super::sanitize_custom_filter_rules(
-            "! user rules\\n||ads.example^\\nexample.com##.sponsored\\n<script>alert(1)</script>\\nplain text\\n"
+            "! user rules\n||ads.example^\nexample.com##.sponsored\n<script>alert(1)</script>\nplain text\n"
         );
         assert_eq!(
             sanitized,
-            "! user rules\\n||ads.example^\\nexample.com##.sponsored\\n"
+            "! user rules\n||ads.example^\nexample.com##.sponsored\n"
         );
     }
 
     #[test]
     fn custom_filter_rules_obey_total_size_and_line_limits() {
-        let oversized = "||ads.example^\\n".repeat(100_000);
+        let oversized = "||ads.example^\n".repeat(100_000);
         let sanitized = super::sanitize_custom_filter_rules(&oversized);
         assert!(sanitized.len() <= super::MAX_CUSTOM_FILTER_BYTES);
         assert!(sanitized.lines().count() <= super::MAX_CUSTOM_FILTER_LINES);
-        assert!(!super::sanitize_custom_filter_rules(&format!("||{}^\\n", "a".repeat(5_000)))
+        assert!(!super::sanitize_custom_filter_rules(&format!("||{}^\n", "a".repeat(5_000)))
             .contains("aaaa"));
     }
 
