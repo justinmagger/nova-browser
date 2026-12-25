@@ -80,9 +80,11 @@ Or use `./run.fish` (uses XWayland for the tested CachyOS Wayland setup when `DI
 
 NOVA uses one shared persistent Wry/WebKitGTK context for ordinary tabs. WebKitGTK stores non-session cookies and supported origin data in the local profile. Default profile: `$XDG_DATA_HOME/nova-browser/webkit`, or `~/.local/share/nova-browser/webkit`. This contains sensitive login cookies; do not upload it.
 
-## Downloads and website permissions
+## Downloads, pop-ups and website permissions
 
-Downloads are stored in the user's XDG Downloads directory (or `~/Downloads` when no XDG directory is configured). NOVA sanitizes suggested filenames and chooses a new filename rather than overwriting an existing file.
+Downloads are stored in the user's XDG Downloads directory (or `~/Downloads` when no XDG directory is configured). NOVA sanitizes suggested filenames and chooses a new filename rather than intentionally overwriting an existing file.
+
+Pop-up windows opened with `window.open()` are blocked by default. The behavior can be switched off under Settings → Privacy & Data for trusted sites that require a separate login or checkout window.
 
 WebView permission requests are denied by default in this build. A per-site permission manager for camera, microphone, location, notifications and other browser permissions is not implemented yet; sites that request these permissions will therefore not receive them.
 
