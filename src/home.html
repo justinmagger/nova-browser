@@ -75,8 +75,10 @@ applyHomeLocale('__CURRENT_LANGUAGE__');
 const homeInput = document.getElementById('nova-search-input');
 const homeSuggestions = document.getElementById('home-search-suggestions');
 let homeSuggestionTimer = 0;
+let homeSuggestionsEnabled = true;
 document.getElementById('nova-search-form').addEventListener('submit', (event) => {
   event.preventDefault();
+  homeSuggestionsEnabled = false;
   const query = homeInput.value.trim();
   homeSuggestions.classList.remove('open');
   if (query && window.ipc && typeof window.ipc.postMessage === 'function') {
@@ -84,6 +86,7 @@ document.getElementById('nova-search-form').addEventListener('submit', (event) =
   }
 });
 homeInput.addEventListener('input', () => {
+  homeSuggestionsEnabled = true;
   clearTimeout(homeSuggestionTimer);
   const query = homeInput.value.trim();
   if (!query) { homeSuggestions.classList.remove('open'); return; }
@@ -93,7 +96,7 @@ homeInput.addEventListener('input', () => {
   }, 280);
 });
 window.novaHomeSuggestions = function(items, query) {
-  if (homeInput.value.trim() !== String(query || '')) return;
+  if (!homeSuggestionsEnabled || homeInput.value.trim() !== String(query || '')) return;
   homeSuggestions.replaceChildren();
   (Array.isArray(items)?items:[]).slice(0,8).forEach(item => {
     const button=document.createElement('button');button.type='button';button.className='home-suggestion';button.textContent=String(item);
