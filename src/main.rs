@@ -1351,6 +1351,95 @@ fn valid_cosmetic_page_url(raw_url: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn downloads_directory() -> PathBuf {
+    if let Some(directory) = std::env::var_os("XDG_DOWNLOAD_DIR") {
+        let path = PathBuf::from(directory);
+        if path.is_absolute() {
+            return path;
+        }
+    }
+
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    if let Some(home) = home.as_ref() {
+        let config_home = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".config"));
+        let user_dirs = config_home.join("user-dirs.dirs");
+        if let Ok(contents) = fs::read_to_string(user_dirs) {
+            for line in contents.lines() {
+                let Some(value) = line.trim().strip_prefix("XDG_DOWNLOAD_DIR=") else {
+                    continue;
+                };
+                let value = value.trim().trim_matches('"').trim_matches('\'');
+                let expanded = value.replace("$HOME", &home.to_string_lossy());
+                let path = PathBuf::from(expanded);
+                if path.is_absolute() {
+                    return path;
+                }
+            }
+        }
+        return home.join("Downloads");
+    }
+
+    std::env::temp_dir().join("NOVA Downloads")
+}
+
+fn safe_download_filename(suggested_path: &Path, source_url: &str) -> String {
+    let suggested = suggested_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.trim().is_empty());
+    let from_url = Url::parse(source_url)
+        .ok()
+        .and_then(|url| url.path_segments().and_then(|mut segments| segments.next_back()))
+        .filter(|name| !name.trim().is_empty());
+    let candidate = suggested.or(from_url).unwrap_or("download");
+    let sanitized: String = candidate
+        .chars()
+        .filter(|character| {
+            !character.is_control() && !matches!(character, '/' | '\\' | '\\0')
+        })
+        .take(180)
+        .collect();
+    let sanitized = sanitized.trim().trim_matches('.');
+    if sanitized.is_empty() || sanitized == "." || sanitized == ".." {
+        "download".to_string()
+    } else {
+        sanitized.to_string()
+    }
+}
+
+fn unique_download_path(directory: &Path, filename: &str) -> PathBuf {
+    let first = directory.join(filename);
+    if !first.exists() {
+        return first;
+    }
+
+    let path = Path::new(filename);
+    let stem = path.file_stem().and_then(|value| value.to_str()).unwrap_or("download");
+    let extension = path.extension().and_then(|value| value.to_str());
+    for index in 1..=9_999 {
+        let candidate_name = match extension {
+            Some(extension) => format!("{stem} ({index}).{extension}"),
+            None => format!("{stem} ({index})"),
+        };
+        let candidate = directory.join(candidate_name);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    directory.join(format!("download-{}.bin", std::process::id()))
+}
+
+fn download_destination(source_url: &str, suggested_path: &Path) -> Result<PathBuf, String> {
+    let directory = downloads_directory();
+    fs::create_dir_all(&directory).map_err(|error| {
+        format!("could not create downloads directory {}: {error}", directory.display())
+    })?;
+    let filename = safe_download_filename(suggested_path, source_url);
+    Ok(unique_download_path(&directory, &filename))
+}
+
 /// Page WebViews execute untrusted website code, so their IPC bridge must never
 /// expose browser-wide preferences or destructive actions to arbitrary origins.
 fn page_ipc_action_allowed(raw_page_url: &str, action: &str) -> bool {
@@ -1359,10 +1448,8 @@ fn page_ipc_action_allowed(raw_page_url: &str, action: &str) -> bool {
     let parsed = Url::parse(raw_page_url);
     let is_internal_search_page = raw_page_url == HOME_URL
         || (!raw_page_url.trim().is_empty()
-            && parsed
-                .as_ref()
-                .map(|url| !matches!(url.scheme(), "http" | "https" | "about" | "data" | "file" | "javascript"))
-                .unwrap_or(true));
+            && !raw_page_url.contains("://")
+            && parsed.is_err());
 
     match action {
         "nova-cosmetic-resources" | "nova-cosmetic-generic" => is_web_page,
@@ -2023,6 +2110,31 @@ fn make_page_view(
         .with_focused(false)
         .with_clipboard(true)
         .with_devtools(true)
+        .with_permission_handler(|_kind| wry::PermissionResponse::Deny)
+        .with_download_started_handler(|url, path| {
+            match download_destination(&url, path) {
+                Ok(destination) => {
+                    info!("NOVA download started: {} -> {}", url, destination.display());
+                    *path = destination;
+                    true
+                }
+                Err(error) => {
+                    warn!("NOVA download rejected: {error}");
+                    false
+                }
+            }
+        })
+        .with_download_completed_handler(|url, path, success| {
+            if success {
+                if let Some(path) = path {
+                    info!("NOVA download completed: {} -> {}", url, path.display());
+                } else {
+                    info!("NOVA download completed: {url}");
+                }
+            } else {
+                warn!("NOVA download failed: {url}");
+            }
+        })
         .with_navigation_handler(move |url| {
             let allowed = Url::parse(&url)
                 .map(|parsed| matches!(parsed.scheme(), "http" | "https" | "about"))
@@ -2958,7 +3070,10 @@ fn main() -> wry::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AddressTarget, HOME_URL, escape_html, page_ipc_action_allowed, resolve_address};
+    use super::{
+        AddressTarget, HOME_URL, download_destination, escape_html, page_ipc_action_allowed,
+        resolve_address, safe_download_filename, unique_download_path,
+    };
     use adblock::{FilterSet, lists::ParseOptions};
     use serde_json::Value;
 
@@ -3322,5 +3437,53 @@ mod tests {
             "data:text/html,hi",
             "nova-cosmetic-generic"
         ));
+    }
+
+    #[test]
+    fn download_filename_is_sanitized_and_uses_url_fallback() {
+        assert_eq!(
+            safe_download_filename(Path::new("../../evil\\name.txt"), "https://example.com/file"),
+            "evilname.txt"
+        );
+        assert_eq!(
+            safe_download_filename(Path::new(""), "https://example.com/archive.tar.gz"),
+            "archive.tar.gz"
+        );
+        assert_eq!(
+            safe_download_filename(Path::new(".."), "https://example.com/"),
+            "download"
+        );
+    }
+
+    #[test]
+    fn download_destinations_do_not_overwrite_existing_files() {
+        let directory = std::env::temp_dir().join(format!(
+            "nova-download-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("temporary downloads directory");
+        std::fs::write(directory.join("file.txt"), b"existing").expect("existing file");
+        let target = unique_download_path(&directory, "file.txt");
+        assert_eq!(target.file_name().and_then(|name| name.to_str()), Some("file (1).txt"));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn download_destination_uses_a_private_safe_filename() {
+        let directory = std::env::temp_dir().join(format!(
+            "nova-download-destination-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::env::set_var("XDG_DOWNLOAD_DIR", &directory);
+        let target = download_destination(
+            "https://example.com/report.pdf",
+            Path::new("/tmp/../../report.pdf")
+        ).expect("download destination");
+        assert_eq!(target.parent(), Some(directory.as_path()));
+        assert_eq!(target.file_name().and_then(|name| name.to_str()), Some("report.pdf"));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::env::remove_var("XDG_DOWNLOAD_DIR");
     }
 }
