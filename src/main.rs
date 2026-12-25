@@ -1667,7 +1667,7 @@ fn page_ipc_action_allowed(raw_page_url: &str, action: &str) -> bool {
     match action {
         "nova-cosmetic-resources" | "nova-cosmetic-generic" => is_web_page,
         "search" | "search-suggestions" => is_internal_search_page,
-        "home-ready" => is_home_page,
+        "home-ready" | "home-action" => is_home_page,
         "library-ready" | "library-action" => is_library_page,
         "set-preference"
         | "set-adblock-mode"
@@ -2903,6 +2903,38 @@ fn make_page_view(
                             .lock()
                             .map(|data| data.home_payload())
                             .unwrap_or(Value::Null);
+                        if let (Some((view, _)), Ok(encoded)) = (
+                            page_view_and_url_for_id(&tabs_for_page_ipc, id),
+                            serde_json::to_string(&payload),
+                        ) {
+                            let script = format!("window.novaHomeData && window.novaHomeData({encoded});");
+                            let _ = view.evaluate_script(&script);
+                        }
+                    }
+                    "home-action" => {
+                        let raw = message.get("value").and_then(Value::as_str).unwrap_or("{}");
+                        let payload = serde_json::from_str::<Value>(raw).unwrap_or(Value::Null);
+                        let action = payload.get("action").and_then(Value::as_str).unwrap_or("");
+                        match action {
+                            "add-shortcut" => {
+                                let title = payload.get("title").and_then(Value::as_str).unwrap_or("");
+                                let url = payload.get("url").and_then(Value::as_str).unwrap_or("");
+                                if let Ok(mut data) = library_for_page_ipc.lock() {
+                                    if !data.add_home_shortcut(title, url) {
+                                        warn!("NOVA home shortcut was not saved; check URL and the 16-shortcut limit");
+                                    }
+                                }
+                            }
+                            "remove-shortcut" => {
+                                let url = payload.get("url").and_then(Value::as_str).unwrap_or("");
+                                if let Ok(mut data) = library_for_page_ipc.lock() {
+                                    data.remove_home_shortcut(url);
+                                }
+                            }
+                            _ => {}
+                        }
+                        let payload = library_for_page_ipc.lock()
+                            .map(|data| data.home_payload()).unwrap_or(Value::Null);
                         if let (Some((view, _)), Ok(encoded)) = (
                             page_view_and_url_for_id(&tabs_for_page_ipc, id),
                             serde_json::to_string(&payload),
