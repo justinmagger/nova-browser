@@ -193,7 +193,23 @@ impl BrowserLibrary {
         let Ok(raw) = fs::read_to_string(path) else {
             return Self::default();
         };
-        serde_json::from_str::<Self>(&raw).unwrap_or_default()
+        let mut data = serde_json::from_str::<Self>(&raw).unwrap_or_default();
+        data.session_tabs.retain(|tab| tab.url == "nova://start" || is_http_url(&tab.url));
+        data.session_tabs.truncate(50);
+        data.history.retain(|entry| is_http_url(&entry.url));
+        data.bookmarks.retain(|entry| is_http_url(&entry.url));
+        data.closed_tabs.retain(|entry| is_http_url(&entry.url));
+        data.history.truncate(MAX_HISTORY);
+        data.bookmarks.truncate(2_000);
+        data.downloads.truncate(MAX_DOWNLOADS);
+        data.closed_tabs.truncate(MAX_CLOSED_TABS);
+        for download in &mut data.downloads {
+            if download.status == "downloading" {
+                download.status = "interrupted".to_string();
+                download.finished_at = now_seconds();
+            }
+        }
+        data
     }
 
     pub fn save(&self) {
@@ -435,7 +451,9 @@ impl BrowserLibrary {
         item
     }
 
-    pub fn save_session(&mut self, tabs: Vec<SessionTab>, active_index: usize) {
+    pub fn save_session(&mut self, mut tabs: Vec<SessionTab>, active_index: usize) {
+        tabs.retain(|tab| tab.url == "nova://start" || is_http_url(&tab.url));
+        tabs.truncate(50);
         if tabs.is_empty() {
             self.session_tabs = vec![SessionTab::default()];
             self.active_session_index = 0;
