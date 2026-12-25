@@ -3,7 +3,7 @@
 ## 0.5.0 (unreleased)
 
 - Fixed address-bar input being overwritten by host synchronization: an active edit session is now preserved even if the embedded WebView briefly loses DOM focus.
-- Fixed managed downloads failing in existing but non-writable XDG folders: NOVA now tests actual file creation in each candidate folder and falls back to the WebKit suggested folder, ~/Downloads or a temporary NOVA Downloads folder; the library adopts the final path reported at completion.
+- Fixed managed downloads failing in existing but non-writable XDG folders: NOVA now tests actual file creation in each candidate folder and falls back to the WebKit suggested folder, ~/Downloads or a temporary NOVA Downloads folder; the library adopts the final path reported at completion and startup/failure reasons are shown in the status bar.
 - Improved permission prompts with the committed page origin and a modal dialog attached to the NOVA window.
 - Improved bookmark toggling by reading the live WebKit URL/title rather than relying only on cached tab metadata; failures are now reported in the status bar.
 - Removed page-wide DOM scans, generic class/id harvesting and per-request fetch/XHR/beacon JavaScript wrappers from NOVA Shield's normal-page path; retained native WebKit network rules, URL-specific cosmetic filters applied at page load, and the YouTube-only helper to reduce browser benchmark overhead.
