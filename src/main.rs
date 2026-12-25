@@ -3010,7 +3010,7 @@ fn make_page_view(
                                 "novaSearchSuggestions"
                             };
                             if let Ok(encoded) = serde_json::to_string(&suggestions) {
-                                let query_json = serde_json::to_string(&query).unwrap_or_else(|_| "\"".to_string());
+                                let query_json = serde_json::to_string(&query).unwrap_or_else(|_| "null".to_string());
                                 let script = format!("window.{function} && window.{function}({encoded}, {query_json});");
                                 let _ = view.evaluate_script(&script);
                             }
