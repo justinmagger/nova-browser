@@ -39,7 +39,8 @@ h1{text-align:center;font-size:clamp(48px,7vw,76px);letter-spacing:8px;margin:17
 .card small{font-size:10px;color:#8397b3;margin-top:4px}
 .bottom{max-width:850px;margin:37px auto 0;padding-top:16px;border-top:1px solid rgba(160,188,225,.09);display:flex;justify-content:space-between;align-items:center;color:#647993;font-size:10px}
 .bottom a{color:#8aa3c2;text-decoration:none}.bottom a:hover{color:#c6d9f4}
-@media(max-width:720px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tagline{font-size:13px}.bottom{gap:12px;flex-wrap:wrap}}
+@media(max-width:720px){.grid,.dynamic-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tagline{font-size:13px}.bottom{gap:12px;flex-wrap:wrap}}
+@media(max-width:420px){body{padding-left:16px;padding-right:16px}.search{gap:7px;padding:0 10px}.search button{padding:0 10px}.grid,.dynamic-grid{gap:8px}.dynamic-card,.card{padding:12px;min-height:92px}}
 </style>
 </head>
 <body>
@@ -132,9 +133,14 @@ function sendHomeAction(action,value){
     window.ipc.postMessage(JSON.stringify({action:'home-action',value:JSON.stringify({action,...value})}));
 }
 document.getElementById('add-home-shortcut').addEventListener('click',()=>{
-  const url=prompt('Website URL (https://…)');
-  if(!url)return;
-  const title=prompt('Tile name',url.replace(/^https?:\/\//,'').split('/')[0]);
+  if(Array.isArray(window.__novaHomeShortcuts)&&window.__novaHomeShortcuts.length>=16){
+    alert('NOVA supports up to 16 custom quick-access tiles.');
+    return;
+  }
+  const input=prompt('Website URL (https://…)');
+  if(!input)return;
+  const url=/^https?:\/\//i.test(input.trim())?input.trim():'https://'+input.trim();
+  const title=prompt('Tile name',url.replace(/^https?:\/\//i,'').split('/')[0]);
   if(!title)return;
   sendHomeAction('add-shortcut',{title,url});
 });
@@ -152,6 +158,7 @@ window.novaHomeData = function(payload) {
   const frequentGrid=document.getElementById('home-frequent-grid');
   const shortcutGrid=document.getElementById('home-shortcuts-grid');
   bookmarkGrid.replaceChildren();recentGrid.replaceChildren();frequentGrid.replaceChildren();shortcutGrid.replaceChildren();
+  window.__novaHomeShortcuts=shortcuts;
   shortcuts.forEach(item=>appendHomeCard(shortcutGrid,String(item.title||item.url),String(item.url),String(item.url),()=>sendHomeAction('remove-shortcut',{url:item.url})));
   bookmarks.forEach(item=>appendHomeCard(bookmarkGrid,String(item.title||item.url),String(item.folder||'Bookmark'),String(item.url)));
   recent.forEach(item=>appendHomeCard(recentGrid,String(item.title||item.url),String(item.url),String(item.url)));
