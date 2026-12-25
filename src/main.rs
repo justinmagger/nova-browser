@@ -3014,10 +3014,9 @@ fn make_page_view(
 
                 match action {
                     "home-ready" => {
-                        let payload = library_for_page_ipc
-                            .lock()
-                            .map(|data| data.home_payload())
-                            .unwrap_or(Value::Null);
+                        let payload = home_payload_for_tab(
+                            &tabs_for_page_ipc, &library_for_page_ipc, id,
+                        );
                         if let (Some((view, _)), Ok(encoded)) = (
                             page_view_and_url_for_id(&tabs_for_page_ipc, id),
                             serde_json::to_string(&payload),
@@ -3049,8 +3048,9 @@ fn make_page_view(
                             _ => {}
                         }
                         sync_home_pages(&tabs_for_page_ipc, &library_for_page_ipc);
-                        let payload = library_for_page_ipc.lock()
-                            .map(|data| data.home_payload()).unwrap_or(Value::Null);
+                        let payload = home_payload_for_tab(
+                            &tabs_for_page_ipc, &library_for_page_ipc, id,
+                        );
                         if let (Some((view, _)), Ok(encoded)) = (
                             page_view_and_url_for_id(&tabs_for_page_ipc, id),
                             serde_json::to_string(&payload),
