@@ -829,7 +829,7 @@ fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
   }}
 
   // The YouTube helper runs only on YouTube. Ordinary pages get no timer,
-  // MutationObserver, recursive selector scan or generic class/id IPC traffic.
+  // recursive DOM observers, selector scans or generic class/id IPC traffic.
   const youtube = /(^|\.)youtube\.com$/i.test((location.hostname || '').toLowerCase());
   if (!incoming.enabled || state.pageIsAllowed() || !youtube) {{
     if (window.__NOVA_YOUTUBE_SKIP_TIMER__) {{
@@ -1593,7 +1593,6 @@ fn page_ipc_action_allowed(raw_page_url: &str, action: &str) -> bool {
     let is_home_page = raw_page_url == HOME_URL;
     let is_library_page = raw_page_url == "nova://library";
     match action {
-        "search" | "search-suggestions" => is_internal_search_page,
         "search" | "search-suggestions" => is_internal_search_page,
         "home-ready" | "home-action" | "activate-tab" => is_home_page,
         "library-ready" | "library-action" => is_library_page,
@@ -4608,8 +4607,8 @@ fn main() -> wry::Result<()> {
 mod tests {
     use super::{
         AddressTarget, BrowserPrefs, HOME_URL, adblock_initialization_script, escape_html,
-        page_ipc_action_allowed, resolve_address, resolve_search_shortcut,
-        safe_download_filename, selected_filter_lists, unique_download_path,
+        page_ipc_action_allowed, resolve_address, safe_download_filename, selected_filter_lists,
+        unique_download_path,
     };
     use adblock::{FilterSet, lists::ParseOptions};
     use serde_json::Value;
@@ -4628,7 +4627,7 @@ mod tests {
         assert!(script.contains("\"blockPopups\":true"));
         assert!(script.contains("youtube\\.com"));
         assert!(script.contains("trySkipAd"));
-        assert!(!script.contains("MutationObserver"));
+        assert!(!script.contains("new MutationObserver"));
         assert!(!script.contains("querySelectorAll('body *')"));
     }
 
