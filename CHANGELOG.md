@@ -2,6 +2,8 @@
 
 ## 0.5.0 (unreleased)
 
+- Fixed address-bar input being cleared by start-page synchronization while the user is typing.
+- Made download destination selection fall back to WebKit's suggested folder, the home Downloads folder or a temporary NOVA Downloads folder when the preferred XDG path cannot be created.
 - Fixed tab-scoped download handling for the shared WebKit context: callbacks are registered once, preventing multiple tabs from competing to select the same download destination.
 - Improved permission prompts with the committed page origin and a modal dialog attached to the NOVA window.
 - Improved bookmark toggling by reading the live WebKit URL/title rather than relying only on cached tab metadata; failures are now reported in the status bar.
