@@ -3100,8 +3100,8 @@ fn main() -> wry::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AddressTarget, HOME_URL, download_destination, escape_html, page_ipc_action_allowed,
-        resolve_address, safe_download_filename, unique_download_path,
+        AddressTarget, HOME_URL, escape_html, page_ipc_action_allowed, resolve_address,
+        safe_download_filename, unique_download_path,
     };
     use adblock::{FilterSet, lists::ParseOptions};
     use serde_json::Value;
