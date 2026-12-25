@@ -37,6 +37,7 @@ function send(action,value={}){if(window.ipc&&typeof window.ipc.postMessage==="f
 function request(){if(window.ipc)window.ipc.postMessage(JSON.stringify({action:"library-ready",value:section}));}
 function makeButton(label,cls,callback){const b=document.createElement("button");b.className="action "+(cls||"");b.textContent=label;b.addEventListener("click",callback);return b;}
 function formatDate(seconds){if(!seconds)return "—";try{return new Date(seconds*1000).toLocaleString();}catch(_){return "—";}}
+function formatBytes(bytes){const value=Number(bytes)||0;if(!value)return "Size unavailable";const units=["B","KB","MB","GB"];let amount=value,index=0;while(amount>=1024&&index<units.length-1){amount/=1024;index++;}return amount.toFixed(index===0?0:1)+" "+units[index];}
 function showMetrics(){const values=[["Bookmarks",data.bookmarks.length],["History",data.history.length],["Downloads",data.downloads.length],["Closed tabs",data.closed_tabs.length]];$("metrics").replaceChildren(...values.map(([label,value])=>{const el=document.createElement("div");el.className="metric";const strong=document.createElement("strong");strong.textContent=value;const span=document.createElement("span");span.textContent=label;el.append(strong,span);return el;}));}
 function row(title,subtitle,icon,actions){const item=document.createElement("article");item.className="item";const mark=document.createElement("span");mark.className="item-icon";mark.textContent=icon;const main=document.createElement("div");main.className="item-main";const t=document.createElement("span");t.className="item-title";t.textContent=title||"Untitled";const sub=document.createElement("span");sub.className="item-sub";sub.textContent=subtitle||"";main.append(t,sub);const buttons=document.createElement("div");buttons.className="item-actions";for(const action of actions)buttons.append(makeButton(action.label,action.cls||"",action.run));item.append(mark,main,buttons);return item;}
 function render(){showMetrics();const q=$("filter").value.trim().toLowerCase();$("section-title").textContent=({bookmarks:"Bookmarks",history:"Browsing history",downloads:"Downloads",closed:"Recently closed tabs",permissions:"Website permissions"})[section];const rows=$("rows");rows.replaceChildren();let items=[];
@@ -57,7 +58,7 @@ if(section==="bookmarks"){
  $("hint").textContent="History is local to this NOVA profile. Clearing history does not remove cookies or sign you out.";
 }else if(section==="downloads"){
  items=data.downloads.filter(x=>(x.url+" "+x.path+" "+x.status).toLowerCase().includes(q));
- for(const item of items){rows.append(row(item.path.split("/").pop()||"Download",item.status.toUpperCase()+" · "+item.url,"↓",[
+ for(const item of items){rows.append(row(item.path.split("/").pop()||"Download",item.status.toUpperCase()+" · "+formatBytes(item.size_bytes)+" · "+item.url,"↓",[
  {label:"Open",cls:"primary",run:()=>send("open-download",{path:item.path})},
  {label:"Show in folder",run:()=>send("show-download",{path:item.path})}
  ]));}
