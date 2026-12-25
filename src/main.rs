@@ -185,6 +185,7 @@ struct BrowserPrefs {
     adblock_anti_adblock: bool,
     adblock_malware: bool,
     adblock_turtlecute_list: bool,
+    block_popups: bool,
     language: String,
 }
 
@@ -202,6 +203,7 @@ impl Default for BrowserPrefs {
             adblock_anti_adblock: true,
             adblock_malware: true,
             adblock_turtlecute_list: false,
+            block_popups: true,
             language: "en".to_string(),
         }
     }
@@ -275,6 +277,10 @@ fn load_preferences() -> BrowserPrefs {
         .get("adblock_turtlecute_list")
         .and_then(Value::as_bool)
         .unwrap_or(prefs.adblock_turtlecute_list);
+    prefs.block_popups = value
+        .get("block_popups")
+        .and_then(Value::as_bool)
+        .unwrap_or(prefs.block_popups);
     prefs.language = value
         .get("language")
         .and_then(Value::as_str)
@@ -304,6 +310,7 @@ fn save_preferences(prefs: BrowserPrefs) {
         "adblock_anti_adblock": prefs.adblock_anti_adblock,
         "adblock_malware": prefs.adblock_malware,
         "adblock_turtlecute_list": prefs.adblock_turtlecute_list,
+        "block_popups": prefs.block_popups,
         "language": prefs.language,
     });
     match serde_json::to_string_pretty(&value) {
@@ -484,6 +491,10 @@ fn settings_page_html(
             },
         )
         .replace(
+            "__BLOCK_POPUPS__",
+            if prefs.block_popups { "checked" } else { "" },
+        )
+        .replace(
             "__ADBLOCK_BALANCED__",
             if prefs.adblock_mode == "balanced" {
                 "selected"
@@ -545,6 +556,7 @@ fn set_preference(prefs: &SharedPrefs, chrome: &SharedChrome, key: &str, enabled
             "adblock_anti_adblock" => current.adblock_anti_adblock = enabled,
             "adblock_malware" => current.adblock_malware = enabled,
             "adblock_turtlecute_list" => current.adblock_turtlecute_list = enabled,
+            "block_popups" => current.block_popups = enabled,
             _ => {
                 warn!("Unbekannte NOVA-Einstellung: {key}");
                 return;
@@ -2118,6 +2130,16 @@ fn make_page_view(
         .with_clipboard(true)
         .with_devtools(true)
         .with_permission_handler(|_kind| wry::PermissionResponse::Deny)
+        .with_new_window_req_handler({
+            let popup_prefs = Rc::clone(prefs);
+            move |_url, _features| {
+                if popup_prefs.borrow().block_popups {
+                    wry::NewWindowResponse::Deny
+                } else {
+                    wry::NewWindowResponse::Allow
+                }
+            }
+        })
         .with_download_started_handler(|url, path| {
             match download_destination(&url, path) {
                 Ok(destination) => {
@@ -3396,6 +3418,11 @@ mod tests {
     #[test]
     fn optional_community_list_is_off_by_default() {
         assert!(!super::BrowserPrefs::default().adblock_turtlecute_list);
+    }
+
+    #[test]
+    fn popup_blocking_is_enabled_by_default() {
+        assert!(super::BrowserPrefs::default().block_popups);
     }
 
     #[test]
