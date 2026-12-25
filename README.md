@@ -35,7 +35,7 @@ Lists are downloaded on startup if their cached copy is older than 24 hours. Pre
 
 ### Settings
 
-Settings include a global on/off switch, Balanced and Strict modes, optional annoyance/cookie filtering, anti-adblock warning removal, malicious-URL filtering, an opt-in Turtlecute community list, and a per-domain allowlist. Enable the Turtlecute list and restart NOVA to fetch it. Preferences are stored in `~/.config/nova-browser/settings.json`. Reload open tabs after changing Shield settings.
+Settings include a global on/off switch, Balanced and Strict modes, optional annoyance/cookie filtering, anti-adblock warning removal, malicious-URL filtering, an opt-in Turtlecute community list, a per-domain allowlist, and a custom ABP/uBlock-compatible filter-rules editor. Custom rules are stored in `~/.config/nova-browser/settings.json` and are limited to 1 MiB / 20,000 lines. The editor accepts common network, exception and cosmetic rule syntax; features the adblock engine or native WebKit format cannot represent are ignored. Enable the Turtlecute list and restart NOVA to fetch it. Reload open tabs after changing Shield settings.
 
 ### Limitations
 
