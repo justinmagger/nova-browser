@@ -153,6 +153,7 @@ function navigate(value) {
   address.value = trimmed;
   send('navigate', trimmed);
 }
+window.novaHostAction = function(action, value) { send(String(action || ''), String(value || '')); };
 const suggestionBox = document.getElementById('address-suggestions');
 let suggestionTimer = 0;
 address.addEventListener('input', () => {
