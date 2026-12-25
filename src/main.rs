@@ -740,10 +740,17 @@ fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
         r#"
 (() => {{
   const incoming = {config_json};
-  // Keep the native new-window handler as the primary guard, and also
-  // neutralize window.open() when popup protection is enabled.
-  if (incoming.blockPopups && typeof window.open === 'function') {{
-    window.open = function() {{ return null; }};
+  // Keep the native new-window handler as the primary guard. Preserve the
+  // original function so changing the popup preference takes effect live.
+  if (typeof window.open === 'function') {{
+    if (!window.__NOVA_ORIGINAL_OPEN__) {{
+      Object.defineProperty(window, '__NOVA_ORIGINAL_OPEN__', {{
+        value: window.open.bind(window), configurable: false
+      }});
+    }}
+    window.open = incoming.blockPopups
+      ? function() {{ return null; }}
+      : window.__NOVA_ORIGINAL_OPEN__;
   }}
   const novaStartYoutubeHelper = () => {{
     const host = (location.hostname || '').toLowerCase();
