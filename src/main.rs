@@ -788,7 +788,7 @@ fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
   // Best-effort YouTube ad handling: click available skip controls and
   // temporarily accelerate an ad segment. First-party ad media is not
   // safely blockable by URL without risking normal video playback.
-  if (/(^|\\.)youtube\\.com$/i.test(location.hostname)) {{
+  if (/(^|\.)youtube\.com$/i.test(location.hostname)) {{
     let novaWasAd = false;
     let novaOriginalRate = 1;
     const novaTrySkipAd = () => {{
