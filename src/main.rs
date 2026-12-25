@@ -49,6 +49,7 @@ const HOME_URL: &str = "nova://start";
 const HOME_HTML: &str = include_str!("home.html");
 const CHROME_HTML: &str = include_str!("ui.html");
 const SETTINGS_HTML: &str = include_str!("settings.html");
+const LIBRARY_HTML: &str = include_str!("library.html");
 const LOCALE_CATALOG: &str = include_str!("locales.json");
 const SUPPORTED_LANGUAGES: &[&str] = &["en", "de", "fr", "es", "it", "nl", "pl", "pt"];
 
@@ -415,6 +416,15 @@ fn localized_home_html(language: &str) -> String {
     HOME_HTML
         .replace("__NOVA_TRANSLATIONS__", &locale_catalog_json())
         .replace("__CURRENT_LANGUAGE__", safe_language)
+}
+
+fn localized_library_html(language: &str) -> String {
+    let safe_language = if SUPPORTED_LANGUAGES.contains(&language) {
+        language
+    } else {
+        "en"
+    };
+    LIBRARY_HTML.replace("__CURRENT_LANGUAGE__", safe_language)
 }
 
 fn update_language(prefs: &SharedPrefs, language: &str) -> Option<BrowserPrefs> {
@@ -1647,10 +1657,12 @@ fn page_ipc_action_allowed(raw_page_url: &str, action: &str) -> bool {
         || (!raw_page_url.trim().is_empty() && !raw_page_url.contains("://") && parsed.is_err());
 
     let is_home_page = raw_page_url == HOME_URL;
+    let is_library_page = raw_page_url == "nova://library";
     match action {
         "nova-cosmetic-resources" | "nova-cosmetic-generic" => is_web_page,
         "search" | "search-suggestions" => is_internal_search_page,
         "home-ready" => is_home_page,
+        "library-ready" | "library-action" => is_library_page,
         "set-preference"
         | "set-adblock-mode"
         | "set-adblock-allowlist"
@@ -2777,6 +2789,75 @@ fn make_page_view(
                             serde_json::to_string(&payload),
                         ) {
                             let script = format!("window.novaHomeData && window.novaHomeData({encoded});");
+                            let _ = view.evaluate_script(&script);
+                        }
+                    }
+                    "library-ready" => {
+                        let payload = library_for_page_ipc.lock()
+                            .map(|data| data.ui_payload()).unwrap_or(Value::Null);
+                        let section = message.get("value").and_then(Value::as_str).unwrap_or("bookmarks");
+                        if let (Some((view, _)), Ok(encoded), Ok(section)) = (
+                            page_view_and_url_for_id(&tabs_for_page_ipc, id),
+                            serde_json::to_string(&payload),
+                            serde_json::to_string(section),
+                        ) {
+                            let script = format!("window.novaLibraryRender && window.novaLibraryRender({encoded}, {section});");
+                            let _ = view.evaluate_script(&script);
+                        }
+                    }
+                    "library-action" => {
+                        let raw = message.get("value").and_then(Value::as_str).unwrap_or("{}");
+                        let payload = serde_json::from_str::<Value>(raw).unwrap_or(Value::Null);
+                        let action = payload.get("action").and_then(Value::as_str).unwrap_or("");
+                        let section = payload.get("section").and_then(Value::as_str).unwrap_or("bookmarks");
+                        let url = payload.get("url").and_then(Value::as_str).unwrap_or("");
+                        match action {
+                            "remove-bookmark" => if let Ok(mut data) = library_for_page_ipc.lock() { data.remove_bookmark(url); },
+                            "add-folder" => {
+                                let name = payload.get("name").and_then(Value::as_str).unwrap_or("");
+                                if let Ok(mut data) = library_for_page_ipc.lock() { data.add_folder(name); }
+                            }
+                            "move-bookmark" => {
+                                let folder = payload.get("folder").and_then(Value::as_str).unwrap_or("");
+                                if let Ok(mut data) = library_for_page_ipc.lock() { data.move_bookmark(url, folder); }
+                            }
+                            "clear-history" => if let Ok(mut data) = library_for_page_ipc.lock() { data.clear_history(); },
+                            "clear-downloads" => if let Ok(mut data) = library_for_page_ipc.lock() { data.clear_downloads(); },
+                            "forget-permission" => {
+                                let origin = payload.get("origin").and_then(Value::as_str).unwrap_or("");
+                                let kind = payload.get("kind").and_then(Value::as_str).unwrap_or("");
+                                if let Ok(mut data) = library_for_page_ipc.lock() { data.forget_permission(origin, kind); }
+                            }
+                            "open-url" => {
+                                navigate_tab(id, url, &tabs_for_page_ipc, &active_for_page_ipc,
+                                    &chrome_for_page_ipc, &status_for_page_ipc, &prefs_for_page_ipc,
+                                    &library_for_page_ipc);
+                                return;
+                            }
+                            "open-download" | "show-download" => {
+                                let path = payload.get("path").and_then(Value::as_str).unwrap_or("");
+                                open_download_path(path, action == "show-download");
+                            }
+                            "reopen-closed" => {
+                                let closed = library_for_page_ipc.lock().ok()
+                                    .and_then(|mut data| data.take_last_closed_tab());
+                                if let Some(closed) = closed {
+                                    navigate_tab(id, &closed.url, &tabs_for_page_ipc, &active_for_page_ipc,
+                                        &chrome_for_page_ipc, &status_for_page_ipc, &prefs_for_page_ipc,
+                                        &library_for_page_ipc);
+                                    return;
+                                }
+                            }
+                            _ => {}
+                        }
+                        let refreshed = library_for_page_ipc.lock()
+                            .map(|data| data.ui_payload()).unwrap_or(Value::Null);
+                        if let (Some((view, _)), Ok(encoded), Ok(section)) = (
+                            page_view_and_url_for_id(&tabs_for_page_ipc, id),
+                            serde_json::to_string(&refreshed),
+                            serde_json::to_string(section),
+                        ) {
+                            let script = format!("window.novaLibraryRender && window.novaLibraryRender({encoded}, {section});");
                             let _ = view.evaluate_script(&script);
                         }
                     }
