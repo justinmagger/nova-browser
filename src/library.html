@@ -31,9 +31,9 @@ body{padding:34px clamp(18px,4vw,48px) 56px}.wrap{max-width:1120px;margin:0 auto
 </main>
 <script>
 let data={bookmarks:[],folders:[],history:[],search_history:[],downloads:[],closed_tabs:[],permissions:[]};
-let section="bookmarks";
+let section="__START_SECTION__";
 const $=id=>document.getElementById(id);
-function send(action,value={}){if(window.ipc&&typeof window.ipc.postMessage==="function")window.ipc.postMessage(JSON.stringify({action:"library-action",value:JSON.stringify({action,...value})}));}
+function send(action,value={}){if(window.ipc&&typeof window.ipc.postMessage==="function")window.ipc.postMessage(JSON.stringify({action:"library-action",value:JSON.stringify({action,section,...value})}));}
 function request(){if(window.ipc)window.ipc.postMessage(JSON.stringify({action:"library-ready",value:section}));}
 function makeButton(label,cls,callback){const b=document.createElement("button");b.className="action "+(cls||"");b.textContent=label;b.addEventListener("click",callback);return b;}
 function formatDate(seconds){if(!seconds)return "—";try{return new Date(seconds*1000).toLocaleString();}catch(_){return "—";}}
