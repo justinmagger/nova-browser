@@ -2686,15 +2686,18 @@ fn main() -> wry::Result<()> {
     // Never block browser startup on remote filter subscriptions. Use the
     // last known-good cache immediately; refresh stale/missing lists off the
     // UI thread so a slow network cannot make the window appear frozen.
+    let (filter_update_tx, filter_update_rx) = std::sync::mpsc::channel();
     let refresh_cache_dir = filter_cache_dir.clone();
     let refresh_prefs = startup_prefs.clone();
-    std::thread::Builder::new()
+    if let Err(err) = std::thread::Builder::new()
         .name("nova-filter-updater".to_string())
-        .spawn(move || refresh_filter_list_cache(&refresh_cache_dir, &refresh_prefs))
-        .unwrap_or_else(|err| {
-            warn!("NOVA Shield updater could not be started: {err}");
-            std::thread::spawn(|| {});
-        });
+        .spawn(move || {
+            refresh_filter_list_cache(&refresh_cache_dir, &refresh_prefs);
+            let _ = filter_update_tx.send(());
+        })
+    {
+        warn!("NOVA Shield updater could not be started: {err}");
+    }
 
     let event_loop = EventLoop::new();
     let base_window = WindowBuilder::new()
@@ -3189,6 +3192,33 @@ fn main() -> wry::Result<()> {
     *chrome.borrow_mut() = Some(Rc::new(chrome_view));
     sync_chrome(&chrome, &tabs, &active, &status);
     apply_chrome_preferences(&chrome, &startup_prefs);
+
+    // Once background downloads finish, compile and attach the refreshed
+    // filter set on the GTK main context. The first launch therefore starts
+    // immediately with cached/fallback rules and upgrades Shield in-place.
+    let tabs_for_filter_refresh = Rc::clone(&tabs);
+    let shield_for_filter_refresh = Rc::clone(&shield_runtime);
+    let prefs_for_filter_refresh = Rc::clone(&preferences);
+    glib::timeout_add_local(Duration::from_millis(350), move || {
+        match filter_update_rx.try_recv() {
+            Ok(()) => {
+                let snapshot = prefs_for_filter_refresh.borrow().clone();
+                if snapshot.adblock_enabled {
+                    if let Err(err) = rebuild_native_filter(&snapshot, &shield_for_filter_refresh) {
+                        warn!("NOVA Shield refreshed rules could not be compiled: {err}");
+                    }
+                }
+                refresh_adblock_filter(
+                    snapshot,
+                    &tabs_for_filter_refresh,
+                    &shield_for_filter_refresh,
+                );
+                glib::ControlFlow::Break
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+        }
+    });
     fixed.show_all();
 
     // Vollbild wird bereits beim Erzeugen des Fensters angefordert.
