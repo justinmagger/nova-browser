@@ -118,7 +118,7 @@ NOVA now includes a local browser library and a refreshed toolbar/home experienc
 ### Privacy and search
 - Browser data is written separately from the WebKit cookie/profile directory to $XDG_DATA_HOME/nova-browser/browser-data.json (or ~/.local/share/nova-browser/browser-data.json).
 - The data file is written atomically and uses owner-only permissions on Unix-like systems.
-- Search suggestions combine local search/history matches with the optional local SearXNG /autocompleter endpoint asynchronously. Search queries continue to use NOVA Search; no third-party search engine is substituted. Optional direct-search shortcuts: !yt, !w, !gh and !r.
+- Search suggestions combine local search/history matches with the optional local SearXNG /autocompleter endpoint asynchronously. Searches use NOVA Search first; only when the local service is unavailable does the optional web-search fallback take over. Optional direct-search shortcuts: !yt, !w, !gh and !r.
 - Website permissions are asked per origin. Users can choose one-time or persistent allow/block decisions.
 - NOVA Shield can be paused/resumed for the current site from the toolbar. This adds/removes the current host from the Shield allowlist.
 
@@ -126,6 +126,10 @@ NOVA now includes a local browser library and a refreshed toolbar/home experienc
 - Download destination names are sanitized and existing files are not intentionally overwritten.
 - Wry 0.58.2 exposes download-start and download-completed callbacks, but not a total-byte progress callback. NOVA displays actual bytes received plus an indeterminate running indicator, rather than inventing a percentage.
 - WebKitGTK content blocking remains a subset of full uBlock Origin/Brave functionality; some advanced filters and some first-party video ads may remain.
+
+### Start page
+- Add and remove up to 16 custom quick-access tiles; URLs without a scheme are normalized to HTTPS.
+- Show the most visited pages using locally counted visits, alongside recent pages and bookmarks.
 
 ### Tab interactions
 - Right-click a tab for pin/unpin, assign/remove a group name, duplicate, or close other unpinned tabs.
