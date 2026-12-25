@@ -2598,7 +2598,7 @@ fn make_page_view(
                     gtk::ButtonsType::None,
                     &message,
                 );
-                dialog.set_title(Some("NOVA · Website-Berechtigung"));
+                dialog.set_title("NOVA · Website-Berechtigung");
                 dialog.add_button("Einmal blockieren", gtk::ResponseType::Reject);
                 dialog.add_button("Immer blockieren", gtk::ResponseType::No);
                 dialog.add_button("Einmal erlauben", gtk::ResponseType::Accept);
@@ -2682,6 +2682,7 @@ fn make_page_view(
                 if let Ok(mut origin) = permission_origin_for_navigation.lock() {
                     *origin = parsed
                         .as_ref()
+                        .ok()
                         .filter(|value| matches!(value.scheme(), "http" | "https"))
                         .map(|value| value.origin().ascii_serialization())
                         .unwrap_or_default();
