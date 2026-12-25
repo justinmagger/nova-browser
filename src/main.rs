@@ -418,13 +418,19 @@ fn localized_home_html(language: &str) -> String {
         .replace("__CURRENT_LANGUAGE__", safe_language)
 }
 
-fn localized_library_html(language: &str) -> String {
+fn localized_library_html(language: &str, section: &str) -> String {
     let safe_language = if SUPPORTED_LANGUAGES.contains(&language) {
         language
     } else {
         "en"
     };
-    LIBRARY_HTML.replace("__CURRENT_LANGUAGE__", safe_language)
+    let safe_section = match section {
+        "history" | "downloads" | "closed" | "permissions" => section,
+        _ => "bookmarks",
+    };
+    LIBRARY_HTML
+        .replace("__CURRENT_LANGUAGE__", safe_language)
+        .replace("__START_SECTION__", safe_section)
 }
 
 fn update_language(prefs: &SharedPrefs, language: &str) -> Option<BrowserPrefs> {
@@ -3175,6 +3181,67 @@ fn create_tab(
     }
     update_visibility(tabs, id);
     resize_webviews(current_size, chrome, tabs, active, video_fullscreen);
+    persist_session(tabs, active, library);
+    Ok(())
+}
+
+fn create_library_tab(
+    id: u64,
+    section: &str,
+    web_context: &SharedWebContext,
+    fixed: &gtk::Fixed,
+    size: &SharedSize,
+    tabs: &SharedTabs,
+    active: &SharedActive,
+    chrome: &SharedChrome,
+    status: &SharedStatus,
+    prefs: &SharedPrefs,
+    window: &Rc<tao::window::Window>,
+    fullscreen: &Rc<Cell<bool>>,
+    video_fullscreen: &Rc<Cell<bool>>,
+    restore_fullscreen: &Rc<Cell<bool>>,
+    shield: &SharedShield,
+    library: &SharedLibrary,
+) -> wry::Result<()> {
+    let language = prefs.borrow().language.clone();
+    create_tab(
+        id,
+        format!("{} · NOVA", "Library"),
+        HOME_URL.to_string(),
+        false,
+        String::new(),
+        web_context,
+        fixed,
+        size,
+        tabs,
+        active,
+        chrome,
+        status,
+        prefs,
+        window,
+        fullscreen,
+        video_fullscreen,
+        restore_fullscreen,
+        shield,
+        library,
+    )?;
+    let view = {
+        let current = tabs.borrow();
+        current.iter().find(|tab| tab.id == id).map(|tab| Rc::clone(&tab.view))
+    };
+    if let Some(view) = view {
+        view.load_html(&localized_library_html(&language, section))?;
+    }
+    if let Some(tab) = tabs.borrow_mut().iter_mut().find(|tab| tab.id == id) {
+        tab.url = "nova://library".to_string();
+        tab.title = format!("Library · {}", match section {
+            "history" => "History",
+            "downloads" => "Downloads",
+            "closed" => "Recently closed",
+            "permissions" => "Site permissions",
+            _ => "Bookmarks",
+        });
+    }
     persist_session(tabs, active, library);
     Ok(())
 }
