@@ -13,10 +13,11 @@
 - Added GitHub Actions Linux CI for formatting, cargo check and unit tests.
 - Avoided rebuilding the complete browser tab strip for status-only updates; tab buttons are reconciled by stable ID.
 - Limited resize work to the active WebView instead of iterating every retained tab.
+- Batched and bounded dynamic DOM fallback scans and deferred the initial scan until the page is idle.
 - Moved remote filter-list refresh off the startup/UI thread and recompile/re-attach Shield after the worker finishes.
 - Added AdGuard Base and Tracking Protection subscriptions to the default Shield set.
-- Extended popup protection to intercept scripted `window.open()` calls when enabled.
-- Added best-effort YouTube skip-button, ad-overlay and temporary ad-speed handling; this is intentionally not represented as a guarantee because YouTube's first-party ad delivery and player changes limit WebKit-based blocking.
+- Extended popup protection to intercept scripted `window.open()` calls while preserving live preference changes.
+- Added best-effort YouTube skip-button, ad-overlay and temporary ad-speed handling that respects Shield and the per-site allowlist; this is not a guarantee because YouTube's first-party ad delivery and player changes limit WebKit-based blocking.
 
 ## 0.4.11
 
