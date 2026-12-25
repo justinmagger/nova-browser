@@ -2915,6 +2915,19 @@ fn make_page_view(
                                 let path = payload.get("path").and_then(Value::as_str).unwrap_or("");
                                 open_download_path(path, action == "show-download");
                             }
+                            "retry-download" => {
+                                let url = payload.get("url").and_then(Value::as_str).unwrap_or("");
+                                if is_http_url(url) {
+                                    if let (Some(chrome_view), Ok(encoded)) = (
+                                        chrome_for_page_ipc.borrow().clone(),
+                                        serde_json::to_string(url),
+                                    ) {
+                                        let script = format!("window.novaHostAction && window.novaHostAction('retry-download', {encoded});");
+                                        let _ = chrome_view.evaluate_script(&script);
+                                    }
+                                }
+                                return;
+                            }
                             "reopen-closed" => {
                                 let requested_url = payload.get("url").and_then(Value::as_str).unwrap_or("");
                                 let closed = library_for_page_ipc.lock().ok().and_then(|mut data| {
@@ -3723,6 +3736,39 @@ fn main() -> wry::Result<()> {
                                     Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
                                 }
                             });
+                        }
+                    }
+                }
+                "retry-download" => {
+                    let url = value.trim();
+                    if is_http_url(url) {
+                        let id = next_id_for_ipc.get();
+                        next_id_for_ipc.set(id.saturating_add(1));
+                        let title = Url::parse(url).ok()
+                            .and_then(|parsed| parsed.host_str().map(|host| format!("Download · {host}")))
+                            .unwrap_or_else(|| "Download".to_string());
+                        if let Err(err) = create_tab(
+                            id,
+                            title,
+                            url.to_string(),
+                            false,
+                            String::new(),
+                            &web_context_for_ipc,
+                            &fixed_for_ipc,
+                            &size_for_ipc,
+                            &tabs_for_ipc,
+                            &active_for_ipc,
+                            &chrome_for_ipc,
+                            &status_for_ipc,
+                            &preferences_for_ipc,
+                            &window_for_ipc,
+                            &fullscreen_for_ipc,
+                            &video_fullscreen_for_ipc,
+                            &restore_fullscreen_for_ipc,
+                            &shield_for_ipc,
+                            &library_for_ipc,
+                        ) {
+                            warn!("NOVA download retry could not be opened: {err}");
                         }
                     }
                 }
