@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.12 (unreleased)
+
+- Restricted page-originated IPC: ordinary websites can no longer change browser preferences, change the language, clear browser data or invoke settings actions.
+- Limited cosmetic-filter IPC to real HTTP(S) page URLs and blocked top-level `data:` navigations.
+- Added a default-deny WebView permission policy until NOVA has a user-facing per-site permission manager.
+- Added managed download handling: sanitize suggested filenames, use the user's XDG Downloads directory and avoid intentionally overwriting existing files.
+- Added a native, configurable pop-up blocker (enabled by default) for `window.open()` requests.
+- Added a custom ABP/uBlock-compatible rule editor with persistent preferences, input limits and immediate Shield recompilation.
+- Bound filter-list downloads to 40 MiB while streaming, require recognizable filter syntax and retain the last good cache on failure.
+- Added tests for IPC authorization, filter-list validation and download path handling.
+- Added GitHub Actions Linux CI for formatting, cargo check and unit tests.
+
 ## 0.4.11
 
 - Added URL-aware cosmetic filtering through Brave's `adblock-rust` Engine.

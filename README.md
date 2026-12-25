@@ -35,7 +35,7 @@ Lists are downloaded on startup if their cached copy is older than 24 hours. Pre
 
 ### Settings
 
-Settings include a global on/off switch, Balanced and Strict modes, optional annoyance/cookie filtering, anti-adblock warning removal, malicious-URL filtering, an opt-in Turtlecute community list, and a per-domain allowlist. Enable the Turtlecute list and restart NOVA to fetch it. Preferences are stored in `~/.config/nova-browser/settings.json`. Reload open tabs after changing Shield settings.
+Settings include a global on/off switch, Balanced and Strict modes, optional annoyance/cookie filtering, anti-adblock warning removal, malicious-URL filtering, an opt-in Turtlecute community list, a per-domain allowlist, and a custom ABP/uBlock-compatible filter-rules editor. Custom rules are stored in `~/.config/nova-browser/settings.json` and are limited to 1 MiB / 20,000 lines. The editor accepts common network, exception and cosmetic rule syntax; features the adblock engine or native WebKit format cannot represent are ignored. Enable the Turtlecute list and restart NOVA to fetch it. Reload open tabs after changing Shield settings.
 
 ### Limitations
 
@@ -80,6 +80,18 @@ Or use `./run.fish` (uses XWayland for the tested CachyOS Wayland setup when `DI
 
 NOVA uses one shared persistent Wry/WebKitGTK context for ordinary tabs. WebKitGTK stores non-session cookies and supported origin data in the local profile. Default profile: `$XDG_DATA_HOME/nova-browser/webkit`, or `~/.local/share/nova-browser/webkit`. This contains sensitive login cookies; do not upload it.
 
+## Downloads, pop-ups and website permissions
+
+Downloads are stored in the user's XDG Downloads directory (or `~/Downloads` when no XDG directory is configured). NOVA sanitizes suggested filenames and chooses a new filename rather than intentionally overwriting an existing file.
+
+Pop-up windows opened with `window.open()` are blocked by default. The behavior can be switched off under Settings → Privacy & Data for trusted sites that require a separate login or checkout window.
+
+WebView permission requests are denied by default in this build. A per-site permission manager for camera, microphone, location, notifications and other browser permissions is not implemented yet; sites that request these permissions will therefore not receive them.
+
 ## Current limitations
 
-NOVA is an early beta prototype, not a hardened consumer browser. It uses system WebKitGTK, not Servo, Chromium/Blink or Firefox/Gecko. It does not yet include Tor routing, anti-fingerprinting protections, extension support, password sync or an independent NOVA crawler/index. Media and website compatibility depend on the installed WebKitGTK version.
+NOVA is an early beta prototype, not a hardened consumer browser. Its current renderer is the system WebKitGTK engine, not Chromium/Blink or Firefox/Gecko. This means NOVA cannot claim feature parity with Brave while it remains on Wry/WebKitGTK: Chromium-specific extension APIs, Brave's full Shields pipeline, Chromium site isolation/process controls and equivalent fingerprinting defenses are not available through the current architecture.
+
+The browser shell and application logic are written in Rust, but Wry embeds the system WebKitGTK engine, which is a native dependency rather than a Rust rendering engine. A realistic route toward Brave-level web compatibility is a separately tested migration to a Chromium Embedded Framework runtime using Rust bindings such as the Tauri team's CEF-RS project. That would still embed the native CEF/Chromium runtime; it would not mean Chromium itself is rewritten in Rust. Such a migration is intentionally not mixed into this WebKit hardening change.
+
+NOVA does not yet include Tor routing, comprehensive anti-fingerprinting protections, Chrome-compatible extension support, a password manager/sync service or an independent NOVA crawler/index. Media and website compatibility depend on the installed WebKitGTK version.

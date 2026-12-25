@@ -11,6 +11,7 @@ use std::{
     ffi::CString,
     fs,
     future::Future,
+    io::Read,
     path::{Path, PathBuf},
     pin::Pin,
     ptr::NonNull,
@@ -180,10 +181,12 @@ struct BrowserPrefs {
     adblock_enabled: bool,
     adblock_mode: String,
     adblock_allowlist: String,
+    custom_filter_rules: String,
     adblock_annoyances: bool,
     adblock_anti_adblock: bool,
     adblock_malware: bool,
     adblock_turtlecute_list: bool,
+    block_popups: bool,
     language: String,
 }
 
@@ -197,10 +200,12 @@ impl Default for BrowserPrefs {
             adblock_enabled: true,
             adblock_mode: "balanced".to_string(),
             adblock_allowlist: String::new(),
+            custom_filter_rules: String::new(),
             adblock_annoyances: false,
             adblock_anti_adblock: true,
             adblock_malware: true,
             adblock_turtlecute_list: false,
+            block_popups: true,
             language: "en".to_string(),
         }
     }
@@ -258,6 +263,11 @@ fn load_preferences() -> BrowserPrefs {
         .unwrap_or("")
         .to_string();
     prefs.adblock_allowlist = sanitize_allowlist(&prefs.adblock_allowlist);
+    prefs.custom_filter_rules = value
+        .get("custom_filter_rules")
+        .and_then(Value::as_str)
+        .map(sanitize_custom_filter_rules)
+        .unwrap_or_default();
     prefs.adblock_annoyances = value
         .get("adblock_annoyances")
         .and_then(Value::as_bool)
@@ -274,6 +284,10 @@ fn load_preferences() -> BrowserPrefs {
         .get("adblock_turtlecute_list")
         .and_then(Value::as_bool)
         .unwrap_or(prefs.adblock_turtlecute_list);
+    prefs.block_popups = value
+        .get("block_popups")
+        .and_then(Value::as_bool)
+        .unwrap_or(prefs.block_popups);
     prefs.language = value
         .get("language")
         .and_then(Value::as_str)
@@ -299,10 +313,12 @@ fn save_preferences(prefs: BrowserPrefs) {
         "adblock_enabled": prefs.adblock_enabled,
         "adblock_mode": prefs.adblock_mode,
         "adblock_allowlist": prefs.adblock_allowlist,
+        "custom_filter_rules": prefs.custom_filter_rules,
         "adblock_annoyances": prefs.adblock_annoyances,
         "adblock_anti_adblock": prefs.adblock_anti_adblock,
         "adblock_malware": prefs.adblock_malware,
         "adblock_turtlecute_list": prefs.adblock_turtlecute_list,
+        "block_popups": prefs.block_popups,
         "language": prefs.language,
     });
     match serde_json::to_string_pretty(&value) {
@@ -483,6 +499,10 @@ fn settings_page_html(
             },
         )
         .replace(
+            "__BLOCK_POPUPS__",
+            if prefs.block_popups { "checked" } else { "" },
+        )
+        .replace(
             "__ADBLOCK_BALANCED__",
             if prefs.adblock_mode == "balanced" {
                 "selected"
@@ -501,6 +521,10 @@ fn settings_page_html(
         .replace(
             "__ADBLOCK_ALLOWLIST__",
             &escape_html(&prefs.adblock_allowlist),
+        )
+        .replace(
+            "__ADBLOCK_CUSTOM_FILTERS__",
+            &escape_html(&prefs.custom_filter_rules),
         )
         .replace("__NOVA_TRANSLATIONS__", &locale_catalog_json())
         .replace(
@@ -544,6 +568,7 @@ fn set_preference(prefs: &SharedPrefs, chrome: &SharedChrome, key: &str, enabled
             "adblock_anti_adblock" => current.adblock_anti_adblock = enabled,
             "adblock_malware" => current.adblock_malware = enabled,
             "adblock_turtlecute_list" => current.adblock_turtlecute_list = enabled,
+            "block_popups" => current.block_popups = enabled,
             _ => {
                 warn!("Unbekannte NOVA-Einstellung: {key}");
                 return;
@@ -646,6 +671,48 @@ fn sanitize_allowlist(raw: &str) -> String {
         }
     }
     domains.join("\n")
+}
+
+const MAX_CUSTOM_FILTER_BYTES: usize = 1024 * 1024;
+const MAX_CUSTOM_FILTER_LINES: usize = 20_000;
+const MAX_CUSTOM_FILTER_LINE_BYTES: usize = 4_096;
+
+fn sanitize_custom_filter_rules(raw: &str) -> String {
+    let mut output = String::new();
+    for raw_line in raw.lines().take(MAX_CUSTOM_FILTER_LINES) {
+        let line = raw_line.trim();
+        if line.is_empty() || line.len() > MAX_CUSTOM_FILTER_LINE_BYTES {
+            continue;
+        }
+        if line
+            .chars()
+            .any(|character| character.is_control() && character != '\t')
+        {
+            continue;
+        }
+        let is_comment = line.starts_with('!');
+        let is_plain_host_rule = !line.contains(char::is_whitespace)
+            && line.contains('.')
+            && !line.contains('<')
+            && !line.contains('>');
+        let looks_like_rule = line.starts_with("||")
+            || line.starts_with("@@")
+            || line.starts_with('|')
+            || line.starts_with('/')
+            || line.contains("##")
+            || line.contains("#@#")
+            || is_plain_host_rule;
+        if !is_comment && !looks_like_rule {
+            continue;
+        }
+        let next_len = output.len().saturating_add(line.len()).saturating_add(1);
+        if next_len > MAX_CUSTOM_FILTER_BYTES {
+            break;
+        }
+        output.push_str(line);
+        output.push('\n');
+    }
+    output
 }
 
 fn adblock_domains_for_mode(mode: &str) -> Vec<&'static str> {
@@ -855,16 +922,26 @@ fn filter_cache_directory() -> PathBuf {
     base.join("nova-browser").join("filter-lists")
 }
 
+const MAX_FILTER_LIST_BYTES: usize = 40 * 1024 * 1024;
+
 fn valid_filter_list(text: &str) -> bool {
     let header = text.trim_start_matches('\u{feff}').trim_start();
-    if header.len() <= 1_000 || header.len() >= 40 * 1024 * 1024 {
+    if header.len() < 16 || header.len() > MAX_FILTER_LIST_BYTES {
         return false;
     }
 
-    let has_metadata = header.starts_with("[Adblock Plus")
-        || header.contains("! Title:")
-        || header.contains("! Version:");
-    let has_filter_syntax = header.lines().take(250).any(|line| {
+    let normalized = header.to_ascii_lowercase();
+    if normalized.starts_with("<!doctype html")
+        || normalized.starts_with("<html")
+        || normalized.starts_with("{")
+    {
+        return false;
+    }
+
+    // A title/header alone is not proof that the server returned a filter list.
+    // Require at least one recognizable ABP/uBO rule, while allowing small
+    // custom lists and raw lists without metadata headers.
+    header.lines().take(5_000).any(|line| {
         let line = line.trim();
         !line.is_empty()
             && !line.starts_with('!')
@@ -873,12 +950,49 @@ fn valid_filter_list(text: &str) -> bool {
                 || line.starts_with('/')
                 || line.contains("##")
                 || line.contains("#@#"))
-    });
+    })
+}
 
-    // Some maintained community lists are published as raw ABP syntax without
-    // a standard title header. Accept them only when their first lines contain
-    // recognizable filter syntax, and still reject HTML/error documents.
-    has_metadata || has_filter_syntax
+fn download_filter_list(
+    client: &reqwest::blocking::Client,
+    name: &str,
+    url: &str,
+) -> Result<String, String> {
+    let response = client
+        .get(url)
+        .header(reqwest::header::ACCEPT_ENCODING, "identity")
+        .send()
+        .and_then(|response| response.error_for_status())
+        .map_err(|err| format!("{name} download failed: {err}"))?;
+
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_FILTER_LIST_BYTES as u64)
+    {
+        return Err(format!("{name} exceeded the 40 MiB download limit"));
+    }
+
+    // Enforce the size limit while streaming as Content-Length may be missing
+    // or inaccurate. This prevents a broken/malicious endpoint from allocating
+    // unbounded memory before validation.
+    let mut limited_response = response.take(MAX_FILTER_LIST_BYTES as u64 + 1);
+    let mut body = Vec::new();
+    limited_response
+        .read_to_end(&mut body)
+        .map_err(|err| format!("{name} download could not be read: {err}"))?;
+
+    if body.len() > MAX_FILTER_LIST_BYTES {
+        return Err(format!("{name} exceeded the 40 MiB download limit"));
+    }
+
+    let text = String::from_utf8(body)
+        .map_err(|err| format!("{name} response is not valid UTF-8: {err}"))?;
+    if !valid_filter_list(&text) {
+        return Err(format!(
+            "{name} returned content that did not look like a filter list"
+        ));
+    }
+    Ok(text)
 }
 
 fn filter_list_is_fresh(path: &Path) -> bool {
@@ -892,7 +1006,7 @@ fn filter_list_is_fresh(path: &Path) -> bool {
         .elapsed()
         .map(|age| age < FILTER_CACHE_MAX_AGE)
         .unwrap_or(false)
-        && metadata.len() > 1_000
+        && metadata.len() > 0
 }
 
 /// Download stale lists concurrently. Existing cache files are never removed on failure,
@@ -907,7 +1021,11 @@ fn refresh_filter_list_cache(cache_dir: &Path, prefs: &BrowserPrefs) {
     }
 
     let client = match reqwest::blocking::Client::builder()
-        .user_agent("NOVA Browser/0.4.11 (NOVA Shield filter updater)")
+        .user_agent(concat!(
+            "NOVA Browser/",
+            env!("CARGO_PKG_VERSION"),
+            " (NOVA Shield filter updater)"
+        ))
         .timeout(Duration::from_secs(12))
         .build()
     {
@@ -936,27 +1054,13 @@ fn refresh_filter_list_cache(cache_dir: &Path, prefs: &BrowserPrefs) {
         tasks.push((
             name.clone(),
             std::thread::spawn(move || {
-                let response = client
-                    .get(&url)
-                    .header(reqwest::header::ACCEPT_ENCODING, "identity")
-                    .send()
-                    .and_then(|response| response.error_for_status())
-                    .and_then(|response| response.text());
-                match response {
-                    Ok(text) if valid_filter_list(&text) => {
-                        let temporary = destination.with_extension("txt.tmp");
-                        match fs::write(&temporary, text.as_bytes())
-                            .and_then(|_| fs::rename(&temporary, &destination))
-                        {
-                            Ok(()) => Ok((name, text.len())),
-                            Err(err) => Err(format!("could not cache {name}: {err}")),
-                        }
-                    }
-                    Ok(_) => Err(format!(
-                        "{name} returned content that did not look like a filter list"
-                    )),
-                    Err(err) => Err(format!("{name} update failed: {err}")),
-                }
+                download_filter_list(&client, &name, &url).and_then(|text| {
+                    let temporary = destination.with_extension("txt.tmp");
+                    fs::write(&temporary, text.as_bytes())
+                        .and_then(|_| fs::rename(&temporary, &destination))
+                        .map(|_| (name.clone(), text.len()))
+                        .map_err(|err| format!("could not cache {name}: {err}"))
+                })
             }),
         ));
     }
@@ -1087,6 +1191,12 @@ youtube.com##.ytd-promoted-sparkles-web-renderer
 youtube.com##.ytd-promoted-video-renderer
 "#;
     filter_set.add_filter_list(YOUTUBE_RULES.to_string(), ParseOptions::default());
+
+    // User-supplied ABP/uBlock-compatible rules are inserted ahead of remote
+    // subscriptions so they survive WebKit's bounded rule conversion budget.
+    if !prefs.custom_filter_rules.is_empty() {
+        filter_set.add_filter_list(prefs.custom_filter_rules.clone(), ParseOptions::default());
+    }
 
     filter_set.add_filter_list(
         TURTLECUTE_COSMETIC_RULES.to_string(),
@@ -1317,6 +1427,133 @@ fn valid_cosmetic_page_url(raw_url: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn downloads_directory() -> PathBuf {
+    if let Some(directory) = std::env::var_os("XDG_DOWNLOAD_DIR") {
+        let path = PathBuf::from(directory);
+        if path.is_absolute() {
+            return path;
+        }
+    }
+
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    if let Some(home) = home.as_ref() {
+        let config_home = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".config"));
+        let user_dirs = config_home.join("user-dirs.dirs");
+        if let Ok(contents) = fs::read_to_string(user_dirs) {
+            for line in contents.lines() {
+                let Some(value) = line.trim().strip_prefix("XDG_DOWNLOAD_DIR=") else {
+                    continue;
+                };
+                let value = value.trim().trim_matches('"').trim_matches('\'');
+                let expanded = value.replace("$HOME", &home.to_string_lossy());
+                let path = PathBuf::from(expanded);
+                if path.is_absolute() {
+                    return path;
+                }
+            }
+        }
+        return home.join("Downloads");
+    }
+
+    std::env::temp_dir().join("NOVA Downloads")
+}
+
+fn safe_download_filename(suggested_path: &Path, source_url: &str) -> String {
+    let suggested = suggested_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.trim().is_empty());
+    let from_url = Url::parse(source_url)
+        .ok()
+        .and_then(|url| {
+            url.path_segments()
+                .and_then(|mut segments| segments.next_back())
+                .map(str::to_string)
+        })
+        .filter(|name| !name.trim().is_empty());
+    let candidate = suggested.or(from_url.as_deref()).unwrap_or("download");
+    let sanitized: String = candidate
+        .chars()
+        .filter(|character| !character.is_control() && !matches!(character, '/' | '\\' | '\0'))
+        .take(180)
+        .collect();
+    let sanitized = sanitized.trim().trim_matches('.');
+    if sanitized.is_empty() || sanitized == "." || sanitized == ".." {
+        "download".to_string()
+    } else {
+        sanitized.to_string()
+    }
+}
+
+fn unique_download_path(directory: &Path, filename: &str) -> PathBuf {
+    let first = directory.join(filename);
+    if !first.exists() {
+        return first;
+    }
+
+    let path = Path::new(filename);
+    let stem = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("download");
+    let extension = path.extension().and_then(|value| value.to_str());
+    for index in 1..=9_999 {
+        let candidate_name = match extension {
+            Some(extension) => format!("{stem} ({index}).{extension}"),
+            None => format!("{stem} ({index})"),
+        };
+        let candidate = directory.join(candidate_name);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    directory.join(format!("download-{}.bin", std::process::id()))
+}
+
+fn download_destination_in(
+    directory: &Path,
+    source_url: &str,
+    suggested_path: &Path,
+) -> Result<PathBuf, String> {
+    fs::create_dir_all(directory).map_err(|error| {
+        format!(
+            "could not create downloads directory {}: {error}",
+            directory.display()
+        )
+    })?;
+    let filename = safe_download_filename(suggested_path, source_url);
+    Ok(unique_download_path(directory, &filename))
+}
+
+fn download_destination(source_url: &str, suggested_path: &Path) -> Result<PathBuf, String> {
+    download_destination_in(&downloads_directory(), source_url, suggested_path)
+}
+
+/// Page WebViews execute untrusted website code, so their IPC bridge must never
+/// expose browser-wide preferences or destructive actions to arbitrary origins.
+fn page_ipc_action_allowed(raw_page_url: &str, action: &str) -> bool {
+    let is_settings_page = raw_page_url == "nova://settings";
+    let is_web_page = valid_cosmetic_page_url(raw_page_url);
+    let parsed = Url::parse(raw_page_url);
+    let is_internal_search_page = raw_page_url == HOME_URL
+        || (!raw_page_url.trim().is_empty() && !raw_page_url.contains("://") && parsed.is_err());
+
+    match action {
+        "nova-cosmetic-resources" | "nova-cosmetic-generic" => is_web_page,
+        "search" => is_internal_search_page,
+        "set-preference"
+        | "set-adblock-mode"
+        | "set-adblock-allowlist"
+        | "set-adblock-custom-filters"
+        | "set-language"
+        | "go-home"
+        | "clear-data" => is_settings_page,
+        _ => false,
+    }
+}
+
 fn apply_cosmetic_selectors(view: &Rc<WebView>, selectors: &[String], replace: bool) {
     let Ok(payload) = serde_json::to_string(selectors) else {
         return;
@@ -1428,6 +1665,16 @@ fn update_adblock_allowlist(prefs: &SharedPrefs, allowlist: &str) -> BrowserPref
     let snapshot = {
         let mut current = prefs.borrow_mut();
         current.adblock_allowlist = sanitize_allowlist(allowlist);
+        current.clone()
+    };
+    save_preferences(snapshot.clone());
+    snapshot
+}
+
+fn update_adblock_custom_filters(prefs: &SharedPrefs, rules: &str) -> BrowserPrefs {
+    let snapshot = {
+        let mut current = prefs.borrow_mut();
+        current.custom_filter_rules = sanitize_custom_filter_rules(rules);
         current.clone()
     };
     save_preferences(snapshot.clone());
@@ -1963,9 +2210,44 @@ fn make_page_view(
         .with_focused(false)
         .with_clipboard(true)
         .with_devtools(true)
+        .with_permission_handler(|_kind| wry::PermissionResponse::Deny)
+        .with_new_window_req_handler({
+            let popup_prefs = Rc::clone(prefs);
+            move |_url, _features| {
+                if popup_prefs.borrow().block_popups {
+                    wry::NewWindowResponse::Deny
+                } else {
+                    wry::NewWindowResponse::Allow
+                }
+            }
+        })
+        .with_download_started_handler(|url, path| {
+            match download_destination(&url, path) {
+                Ok(destination) => {
+                    info!("NOVA download started: {} -> {}", url, destination.display());
+                    *path = destination;
+                    true
+                }
+                Err(error) => {
+                    warn!("NOVA download rejected: {error}");
+                    false
+                }
+            }
+        })
+        .with_download_completed_handler(|url, path, success| {
+            if success {
+                if let Some(path) = path {
+                    info!("NOVA download completed: {} -> {}", url, path.display());
+                } else {
+                    info!("NOVA download completed: {url}");
+                }
+            } else {
+                warn!("NOVA download failed: {url}");
+            }
+        })
         .with_navigation_handler(move |url| {
             let allowed = Url::parse(&url)
-                .map(|parsed| matches!(parsed.scheme(), "http" | "https" | "about" | "data"))
+                .map(|parsed| matches!(parsed.scheme(), "http" | "https" | "about"))
                 .unwrap_or(false);
 
             if allowed {
@@ -2035,7 +2317,21 @@ fn make_page_view(
                         return;
                     }
                 };
-                match message.get("action").and_then(Value::as_str).unwrap_or("") {
+                let action = message.get("action").and_then(Value::as_str).unwrap_or("");
+                let page_url = {
+                    tabs_for_page_ipc
+                        .borrow()
+                        .iter()
+                        .find(|tab| tab.id == id)
+                        .map(|tab| tab.url.clone())
+                        .unwrap_or_default()
+                };
+                if !page_ipc_action_allowed(&page_url, action) {
+                    warn!("Ignored page IPC action from an unauthorized page context: {action}");
+                    return;
+                }
+
+                match action {
                     "nova-cosmetic-resources" => {
                         if let Some((view, url)) = page_view_and_url_for_id(&tabs_for_page_ipc, id) {
                             let allowed = {
@@ -2115,6 +2411,15 @@ fn make_page_view(
                         }
                         refresh_adblock_filter(snapshot.clone(), &tabs_for_page_ipc, &shield_for_page_ipc);
                         set_status(localized_text(&snapshot.language, "status.shield_allowlist_saved"), &chrome_for_page_ipc, &tabs_for_page_ipc, &active_for_page_ipc, &status_for_page_ipc);
+                    }
+                    "set-adblock-custom-filters" => {
+                        let rules = message.get("value").and_then(Value::as_str).unwrap_or("");
+                        let snapshot = update_adblock_custom_filters(&prefs_for_page_ipc, rules);
+                        if let Err(err) = rebuild_native_filter(&snapshot, &shield_for_page_ipc) {
+                            warn!("NOVA Shield custom filters could not be rebuilt: {err}");
+                        }
+                        refresh_adblock_filter(snapshot.clone(), &tabs_for_page_ipc, &shield_for_page_ipc);
+                        set_status(localized_text(&snapshot.language, "status.shield_custom_filters_saved"), &chrome_for_page_ipc, &tabs_for_page_ipc, &active_for_page_ipc, &status_for_page_ipc);
                     }
                     "set-language" => {
                         let requested = message.get("value").and_then(Value::as_str).unwrap_or("en");
@@ -2884,9 +3189,13 @@ fn main() -> wry::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AddressTarget, escape_html, resolve_address};
+    use super::{
+        AddressTarget, HOME_URL, escape_html, page_ipc_action_allowed, resolve_address,
+        safe_download_filename, unique_download_path,
+    };
     use adblock::{FilterSet, lists::ParseOptions};
     use serde_json::Value;
+    use std::path::Path;
 
     #[test]
     fn accepts_https_urls() {
@@ -3202,9 +3511,153 @@ mod tests {
     }
 
     #[test]
-    fn accepts_raw_adblock_lists_without_metadata_when_rules_are_present() {
-        let body = format!("{}\n||ads.example.test^\n", "# comment\n".repeat(120));
-        assert!(super::valid_filter_list(&body));
+    fn popup_blocking_is_enabled_by_default() {
+        assert!(super::BrowserPrefs::default().block_popups);
+    }
+
+    #[test]
+    fn custom_filter_rules_are_empty_by_default() {
+        assert!(
+            super::BrowserPrefs::default()
+                .custom_filter_rules
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn custom_filter_rules_keep_abp_syntax_and_drop_unrelated_content() {
+        let sanitized = super::sanitize_custom_filter_rules(
+            "! user rules\n||ads.example^\nads.example.net\nexample.com##.sponsored\n<script>alert(1)</script>\nplain text\n",
+        );
+        assert_eq!(
+            sanitized,
+            "! user rules\n||ads.example^\nads.example.net\nexample.com##.sponsored\n"
+        );
+    }
+
+    #[test]
+    fn custom_filter_rules_obey_total_size_and_line_limits() {
+        let long_rule = format!("||{}.example^\n", "a".repeat(180));
+        let oversized = long_rule.repeat(super::MAX_CUSTOM_FILTER_LINES);
+        let sanitized = super::sanitize_custom_filter_rules(&oversized);
+        assert!(sanitized.len() <= super::MAX_CUSTOM_FILTER_BYTES);
+        assert!(sanitized.lines().count() <= super::MAX_CUSTOM_FILTER_LINES);
+        assert!(
+            !super::sanitize_custom_filter_rules(&format!("||{}^\n", "a".repeat(5_000)))
+                .contains("aaaa")
+        );
+    }
+
+    #[test]
+    fn accepts_small_raw_adblock_lists_without_metadata() {
+        assert!(super::valid_filter_list("||ads.example.test^\n"));
+        assert!(super::valid_filter_list("example.com##.ad-banner\n"));
+    }
+
+    #[test]
+    fn rejects_html_and_header_only_filter_downloads() {
         assert!(!super::valid_filter_list("<html>not a filter list</html>"));
+        assert!(!super::valid_filter_list(
+            "[Adblock Plus 2.0]\n! Title: fake response\n! Version: 1\n"
+        ));
+    }
+
+    #[test]
+    fn rejects_filter_downloads_over_the_size_limit() {
+        let oversized = "x".repeat(super::MAX_FILTER_LIST_BYTES + 1);
+        assert!(!super::valid_filter_list(&oversized));
+    }
+
+    #[test]
+    fn page_ipc_is_scoped_to_trusted_internal_contexts() {
+        assert!(page_ipc_action_allowed(HOME_URL, "search"));
+        assert!(page_ipc_action_allowed("rust browser", "search"));
+        assert!(!page_ipc_action_allowed("https://example.com/", "search"));
+
+        assert!(page_ipc_action_allowed("nova://settings", "set-preference"));
+        assert!(page_ipc_action_allowed("nova://settings", "clear-data"));
+        assert!(!page_ipc_action_allowed(
+            "https://evil.example/",
+            "set-preference"
+        ));
+        assert!(!page_ipc_action_allowed(
+            "https://evil.example/",
+            "clear-data"
+        ));
+        assert!(!page_ipc_action_allowed(
+            "data:text/html,hi",
+            "set-language"
+        ));
+    }
+
+    #[test]
+    fn cosmetic_ipc_is_only_allowed_from_http_pages() {
+        assert!(page_ipc_action_allowed(
+            "https://example.com/",
+            "nova-cosmetic-resources"
+        ));
+        assert!(!page_ipc_action_allowed(
+            "nova://settings",
+            "nova-cosmetic-resources"
+        ));
+        assert!(!page_ipc_action_allowed(
+            "data:text/html,hi",
+            "nova-cosmetic-generic"
+        ));
+    }
+
+    #[test]
+    fn download_filename_is_sanitized_and_uses_url_fallback() {
+        assert_eq!(
+            safe_download_filename(
+                Path::new("../../evil\\name.txt"),
+                "https://example.com/file"
+            ),
+            "evilname.txt"
+        );
+        assert_eq!(
+            safe_download_filename(Path::new(""), "https://example.com/archive.tar.gz"),
+            "archive.tar.gz"
+        );
+        assert_eq!(
+            safe_download_filename(Path::new(".."), "https://example.com/"),
+            "download"
+        );
+    }
+
+    #[test]
+    fn download_destinations_do_not_overwrite_existing_files() {
+        let directory =
+            std::env::temp_dir().join(format!("nova-download-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("temporary downloads directory");
+        std::fs::write(directory.join("file.txt"), b"existing").expect("existing file");
+        let target = unique_download_path(&directory, "file.txt");
+        assert_eq!(
+            target.file_name().and_then(|name| name.to_str()),
+            Some("file (1).txt")
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn download_destination_uses_a_private_safe_filename() {
+        let directory = std::env::temp_dir().join(format!(
+            "nova-download-destination-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        let target = super::download_destination_in(
+            &directory,
+            "https://example.com/report.pdf",
+            Path::new("/tmp/../../report.pdf"),
+        )
+        .expect("download destination");
+        assert_eq!(target.parent(), Some(directory.as_path()));
+        assert_eq!(
+            target.file_name().and_then(|name| name.to_str()),
+            Some("report.pdf")
+        );
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }
