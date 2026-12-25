@@ -11,6 +11,7 @@ use std::{
     ffi::CString,
     fs,
     future::Future,
+    io::Read,
     path::{Path, PathBuf},
     pin::Pin,
     ptr::NonNull,
@@ -855,16 +856,26 @@ fn filter_cache_directory() -> PathBuf {
     base.join("nova-browser").join("filter-lists")
 }
 
+const MAX_FILTER_LIST_BYTES: usize = 40 * 1024 * 1024;
+
 fn valid_filter_list(text: &str) -> bool {
     let header = text.trim_start_matches('\u{feff}').trim_start();
-    if header.len() <= 1_000 || header.len() >= 40 * 1024 * 1024 {
+    if header.len() < 16 || header.len() > MAX_FILTER_LIST_BYTES {
         return false;
     }
 
-    let has_metadata = header.starts_with("[Adblock Plus")
-        || header.contains("! Title:")
-        || header.contains("! Version:");
-    let has_filter_syntax = header.lines().take(250).any(|line| {
+    let normalized = header.to_ascii_lowercase();
+    if normalized.starts_with("<!doctype html")
+        || normalized.starts_with("<html")
+        || normalized.starts_with("{")
+    {
+        return false;
+    }
+
+    // A title/header alone is not proof that the server returned a filter list.
+    // Require at least one recognizable ABP/uBO rule, while allowing small
+    // custom lists and raw lists without metadata headers.
+    header.lines().take(5_000).any(|line| {
         let line = line.trim();
         !line.is_empty()
             && !line.starts_with('!')
@@ -873,12 +884,49 @@ fn valid_filter_list(text: &str) -> bool {
                 || line.starts_with('/')
                 || line.contains("##")
                 || line.contains("#@#"))
-    });
+    })
+}
 
-    // Some maintained community lists are published as raw ABP syntax without
-    // a standard title header. Accept them only when their first lines contain
-    // recognizable filter syntax, and still reject HTML/error documents.
-    has_metadata || has_filter_syntax
+fn download_filter_list(
+    client: &reqwest::blocking::Client,
+    name: &str,
+    url: &str,
+) -> Result<String, String> {
+    let response = client
+        .get(url)
+        .header(reqwest::header::ACCEPT_ENCODING, "identity")
+        .send()
+        .and_then(|response| response.error_for_status())
+        .map_err(|err| format!("{name} download failed: {err}"))?;
+
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_FILTER_LIST_BYTES as u64)
+    {
+        return Err(format!("{name} exceeded the 40 MiB download limit"));
+    }
+
+    // Enforce the size limit while streaming as Content-Length may be missing
+    // or inaccurate. This prevents a broken/malicious endpoint from allocating
+    // unbounded memory before validation.
+    let mut limited_response = response.take(MAX_FILTER_LIST_BYTES as u64 + 1);
+    let mut body = Vec::new();
+    limited_response
+        .read_to_end(&mut body)
+        .map_err(|err| format!("{name} download could not be read: {err}"))?;
+
+    if body.len() > MAX_FILTER_LIST_BYTES {
+        return Err(format!("{name} exceeded the 40 MiB download limit"));
+    }
+
+    let text = String::from_utf8(body)
+        .map_err(|err| format!("{name} response is not valid UTF-8: {err}"))?;
+    if !valid_filter_list(&text) {
+        return Err(format!(
+            "{name} returned content that did not look like a filter list"
+        ));
+    }
+    Ok(text)
 }
 
 fn filter_list_is_fresh(path: &Path) -> bool {
@@ -892,7 +940,7 @@ fn filter_list_is_fresh(path: &Path) -> bool {
         .elapsed()
         .map(|age| age < FILTER_CACHE_MAX_AGE)
         .unwrap_or(false)
-        && metadata.len() > 1_000
+        && metadata.len() > 0
 }
 
 /// Download stale lists concurrently. Existing cache files are never removed on failure,
@@ -907,7 +955,7 @@ fn refresh_filter_list_cache(cache_dir: &Path, prefs: &BrowserPrefs) {
     }
 
     let client = match reqwest::blocking::Client::builder()
-        .user_agent("NOVA Browser/0.4.11 (NOVA Shield filter updater)")
+        .user_agent(concat!("NOVA Browser/", env!("CARGO_PKG_VERSION"), " (NOVA Shield filter updater)"))
         .timeout(Duration::from_secs(12))
         .build()
     {
@@ -936,27 +984,13 @@ fn refresh_filter_list_cache(cache_dir: &Path, prefs: &BrowserPrefs) {
         tasks.push((
             name.clone(),
             std::thread::spawn(move || {
-                let response = client
-                    .get(&url)
-                    .header(reqwest::header::ACCEPT_ENCODING, "identity")
-                    .send()
-                    .and_then(|response| response.error_for_status())
-                    .and_then(|response| response.text());
-                match response {
-                    Ok(text) if valid_filter_list(&text) => {
-                        let temporary = destination.with_extension("txt.tmp");
-                        match fs::write(&temporary, text.as_bytes())
-                            .and_then(|_| fs::rename(&temporary, &destination))
-                        {
-                            Ok(()) => Ok((name, text.len())),
-                            Err(err) => Err(format!("could not cache {name}: {err}")),
-                        }
-                    }
-                    Ok(_) => Err(format!(
-                        "{name} returned content that did not look like a filter list"
-                    )),
-                    Err(err) => Err(format!("{name} update failed: {err}")),
-                }
+                download_filter_list(&client, &name, &url).and_then(|text| {
+                    let temporary = destination.with_extension("txt.tmp");
+                    fs::write(&temporary, text.as_bytes())
+                        .and_then(|_| fs::rename(&temporary, &destination))
+                        .map(|_| (name.clone(), text.len()))
+                        .map_err(|err| format!("could not cache {name}: {err}"))
+                })
             }),
         ));
     }
@@ -1315,6 +1349,32 @@ fn valid_cosmetic_page_url(raw_url: &str) -> bool {
     Url::parse(raw_url)
         .map(|url| matches!(url.scheme(), "http" | "https") && url.host_str().is_some())
         .unwrap_or(false)
+}
+
+/// Page WebViews execute untrusted website code, so their IPC bridge must never
+/// expose browser-wide preferences or destructive actions to arbitrary origins.
+fn page_ipc_action_allowed(raw_page_url: &str, action: &str) -> bool {
+    let is_settings_page = raw_page_url == "nova://settings";
+    let is_web_page = valid_cosmetic_page_url(raw_page_url);
+    let parsed = Url::parse(raw_page_url);
+    let is_internal_search_page = raw_page_url == HOME_URL
+        || (!raw_page_url.trim().is_empty()
+            && parsed
+                .as_ref()
+                .map(|url| !matches!(url.scheme(), "http" | "https" | "about" | "data" | "file" | "javascript"))
+                .unwrap_or(true));
+
+    match action {
+        "nova-cosmetic-resources" | "nova-cosmetic-generic" => is_web_page,
+        "search" => is_internal_search_page,
+        "set-preference"
+        | "set-adblock-mode"
+        | "set-adblock-allowlist"
+        | "set-language"
+        | "go-home"
+        | "clear-data" => is_settings_page,
+        _ => false,
+    }
 }
 
 fn apply_cosmetic_selectors(view: &Rc<WebView>, selectors: &[String], replace: bool) {
@@ -1965,7 +2025,7 @@ fn make_page_view(
         .with_devtools(true)
         .with_navigation_handler(move |url| {
             let allowed = Url::parse(&url)
-                .map(|parsed| matches!(parsed.scheme(), "http" | "https" | "about" | "data"))
+                .map(|parsed| matches!(parsed.scheme(), "http" | "https" | "about"))
                 .unwrap_or(false);
 
             if allowed {
@@ -2035,7 +2095,21 @@ fn make_page_view(
                         return;
                     }
                 };
-                match message.get("action").and_then(Value::as_str).unwrap_or("") {
+                let action = message.get("action").and_then(Value::as_str).unwrap_or("");
+                let page_url = {
+                    tabs_for_page_ipc
+                        .borrow()
+                        .iter()
+                        .find(|tab| tab.id == id)
+                        .map(|tab| tab.url.clone())
+                        .unwrap_or_default()
+                };
+                if !page_ipc_action_allowed(&page_url, action) {
+                    warn!("Ignored page IPC action from an unauthorized page context: {action}");
+                    return;
+                }
+
+                match action {
                     "nova-cosmetic-resources" => {
                         if let Some((view, url)) = page_view_and_url_for_id(&tabs_for_page_ipc, id) {
                             let allowed = {
@@ -2884,7 +2958,7 @@ fn main() -> wry::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AddressTarget, escape_html, resolve_address};
+    use super::{AddressTarget, HOME_URL, escape_html, page_ipc_action_allowed, resolve_address};
     use adblock::{FilterSet, lists::ParseOptions};
     use serde_json::Value;
 
@@ -3202,9 +3276,51 @@ mod tests {
     }
 
     #[test]
-    fn accepts_raw_adblock_lists_without_metadata_when_rules_are_present() {
-        let body = format!("{}\n||ads.example.test^\n", "# comment\n".repeat(120));
-        assert!(super::valid_filter_list(&body));
+    fn accepts_small_raw_adblock_lists_without_metadata() {
+        assert!(super::valid_filter_list("||ads.example.test^\n"));
+        assert!(super::valid_filter_list("example.com##.ad-banner\n"));
+    }
+
+    #[test]
+    fn rejects_html_and_header_only_filter_downloads() {
         assert!(!super::valid_filter_list("<html>not a filter list</html>"));
+        assert!(!super::valid_filter_list(
+            "[Adblock Plus 2.0]\n! Title: fake response\n! Version: 1\n"
+        ));
+    }
+
+    #[test]
+    fn rejects_filter_downloads_over_the_size_limit() {
+        let oversized = "x".repeat(super::MAX_FILTER_LIST_BYTES + 1);
+        assert!(!super::valid_filter_list(&oversized));
+    }
+
+    #[test]
+    fn page_ipc_is_scoped_to_trusted_internal_contexts() {
+        assert!(page_ipc_action_allowed(HOME_URL, "search"));
+        assert!(page_ipc_action_allowed("rust browser", "search"));
+        assert!(!page_ipc_action_allowed("https://example.com/", "search"));
+
+        assert!(page_ipc_action_allowed("nova://settings", "set-preference"));
+        assert!(page_ipc_action_allowed("nova://settings", "clear-data"));
+        assert!(!page_ipc_action_allowed("https://evil.example/", "set-preference"));
+        assert!(!page_ipc_action_allowed("https://evil.example/", "clear-data"));
+        assert!(!page_ipc_action_allowed("data:text/html,hi", "set-language"));
+    }
+
+    #[test]
+    fn cosmetic_ipc_is_only_allowed_from_http_pages() {
+        assert!(page_ipc_action_allowed(
+            "https://example.com/",
+            "nova-cosmetic-resources"
+        ));
+        assert!(!page_ipc_action_allowed(
+            "nova://settings",
+            "nova-cosmetic-resources"
+        ));
+        assert!(!page_ipc_action_allowed(
+            "data:text/html,hi",
+            "nova-cosmetic-generic"
+        ));
     }
 }
