@@ -1,0 +1,482 @@
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+const MAX_HISTORY: usize = 5_000;
+const MAX_SEARCH_HISTORY: usize = 250;
+const MAX_DOWNLOADS: usize = 500;
+const MAX_CLOSED_TABS: usize = 40;
+
+fn now_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn data_file() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
+        })?;
+    Some(base.join("nova-browser").join("browser-data.json"))
+}
+
+pub fn is_http_url(value: &str) -> bool {
+    url::Url::parse(value)
+        .map(|url| matches!(url.scheme(), "http" | "https") && url.host_str().is_some())
+        .unwrap_or(false)
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Bookmark {
+    pub url: String,
+    pub title: String,
+    pub folder: String,
+    pub created_at: u64,
+}
+
+impl Default for Bookmark {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            title: String::new(),
+            folder: "All bookmarks".to_string(),
+            created_at: now_seconds(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HistoryEntry {
+    pub url: String,
+    pub title: String,
+    pub visited_at: u64,
+}
+
+impl Default for HistoryEntry {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            title: String::new(),
+            visited_at: now_seconds(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DownloadEntry {
+    pub url: String,
+    pub path: String,
+    pub status: String,
+    pub started_at: u64,
+    pub finished_at: u64,
+}
+
+impl Default for DownloadEntry {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            path: String::new(),
+            status: "downloading".to_string(),
+            started_at: now_seconds(),
+            finished_at: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClosedTab {
+    pub url: String,
+    pub title: String,
+    pub closed_at: u64,
+    pub pinned: bool,
+    pub group: String,
+}
+
+impl Default for ClosedTab {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            title: String::new(),
+            closed_at: now_seconds(),
+            pinned: false,
+            group: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionTab {
+    pub url: String,
+    pub title: String,
+    pub pinned: bool,
+    pub group: String,
+}
+
+impl Default for SessionTab {
+    fn default() -> Self {
+        Self {
+            url: "nova://start".to_string(),
+            title: "New tab".to_string(),
+            pinned: false,
+            group: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SitePermission {
+    pub origin: String,
+    pub kind: String,
+    pub allowed: bool,
+    pub updated_at: u64,
+}
+
+impl Default for SitePermission {
+    fn default() -> Self {
+        Self {
+            origin: String::new(),
+            kind: String::new(),
+            allowed: false,
+            updated_at: now_seconds(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BrowserLibrary {
+    pub bookmarks: Vec<Bookmark>,
+    pub folders: Vec<String>,
+    pub history: Vec<HistoryEntry>,
+    pub search_history: Vec<String>,
+    pub downloads: Vec<DownloadEntry>,
+    pub closed_tabs: Vec<ClosedTab>,
+    pub permissions: Vec<SitePermission>,
+    pub session_tabs: Vec<SessionTab>,
+    pub active_session_index: usize,
+}
+
+impl Default for BrowserLibrary {
+    fn default() -> Self {
+        Self {
+            bookmarks: Vec::new(),
+            folders: vec!["All bookmarks".to_string()],
+            history: Vec::new(),
+            search_history: Vec::new(),
+            downloads: Vec::new(),
+            closed_tabs: Vec::new(),
+            permissions: Vec::new(),
+            session_tabs: vec![SessionTab::default()],
+            active_session_index: 0,
+        }
+    }
+}
+
+impl BrowserLibrary {
+    pub fn load() -> Self {
+        let Some(path) = data_file() else {
+            return Self::default();
+        };
+        let Ok(raw) = fs::read_to_string(path) else {
+            return Self::default();
+        };
+        serde_json::from_str::<Self>(&raw).unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        let Some(path) = data_file() else {
+            return;
+        };
+        let Some(parent) = path.parent() else {
+            return;
+        };
+        if fs::create_dir_all(parent).is_err() {
+            return;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+        }
+        let Ok(serialized) = serde_json::to_vec_pretty(self) else {
+            return;
+        };
+        let temporary = path.with_extension(format!("json.{}.tmp", std::process::id()));
+        if fs::write(&temporary, serialized).is_err() {
+            let _ = fs::remove_file(&temporary);
+            return;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600));
+        }
+        if fs::rename(&temporary, &path).is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+    }
+
+    pub fn add_bookmark(&mut self, url: &str, title: &str, folder: Option<&str>) -> bool {
+        if !is_http_url(url) {
+            return false;
+        }
+        let folder_name = folder
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && value.len() <= 80)
+            .unwrap_or("All bookmarks")
+            .to_string();
+        if !self.folders.iter().any(|name| name == &folder_name) {
+            self.folders.push(folder_name.clone());
+        }
+        if let Some(existing) = self.bookmarks.iter_mut().find(|item| item.url == url) {
+            existing.title = title.chars().take(240).collect();
+            existing.folder = folder_name;
+        } else {
+            self.bookmarks.push(Bookmark {
+                url: url.to_string(),
+                title: title.chars().take(240).collect(),
+                folder: folder_name,
+                created_at: now_seconds(),
+            });
+        }
+        self.save();
+        true
+    }
+
+    pub fn remove_bookmark(&mut self, url: &str) {
+        self.bookmarks.retain(|item| item.url != url);
+        self.save();
+    }
+
+    pub fn add_folder(&mut self, name: &str) -> bool {
+        let name = name.trim();
+        if name.is_empty() || name.len() > 80 || self.folders.iter().any(|item| item == name) {
+            return false;
+        }
+        self.folders.push(name.to_string());
+        self.folders.sort_by_key(|value| value.to_lowercase());
+        self.save();
+        true
+    }
+
+    pub fn move_bookmark(&mut self, url: &str, folder: &str) -> bool {
+        let folder = folder.trim();
+        if folder.is_empty() || folder.len() > 80 {
+            return false;
+        }
+        if !self.folders.iter().any(|item| item == folder) {
+            self.folders.push(folder.to_string());
+        }
+        let Some(bookmark) = self.bookmarks.iter_mut().find(|item| item.url == url) else {
+            return false;
+        };
+        bookmark.folder = folder.to_string();
+        self.save();
+        true
+    }
+
+    pub fn is_bookmarked(&self, url: &str) -> bool {
+        self.bookmarks.iter().any(|item| item.url == url)
+    }
+
+    pub fn record_history(&mut self, url: &str, title: &str) {
+        if !is_http_url(url) {
+            return;
+        }
+        self.history.retain(|entry| entry.url != url);
+        self.history.insert(
+            0,
+            HistoryEntry {
+                url: url.to_string(),
+                title: title.chars().take(240).collect(),
+                visited_at: now_seconds(),
+            },
+        );
+        self.history.truncate(MAX_HISTORY);
+        self.save();
+    }
+
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+        self.save();
+    }
+
+    pub fn record_search(&mut self, query: &str) {
+        let query = query.trim();
+        if query.is_empty() || query.len() > 512 {
+            return;
+        }
+        self.search_history.retain(|item| !item.eq_ignore_ascii_case(query));
+        self.search_history.insert(0, query.to_string());
+        self.search_history.truncate(MAX_SEARCH_HISTORY);
+        self.save();
+    }
+
+    pub fn suggestions(&self, query: &str) -> Vec<String> {
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let mut suggestions = Vec::new();
+        for candidate in &self.search_history {
+            if candidate.to_lowercase().contains(&query)
+                && !suggestions.iter().any(|value| value == candidate)
+            {
+                suggestions.push(candidate.clone());
+                if suggestions.len() == 8 {
+                    return suggestions;
+                }
+            }
+        }
+        for item in &self.history {
+            let candidate = if !item.title.is_empty() {
+                &item.title
+            } else {
+                &item.url
+            };
+            if candidate.to_lowercase().contains(&query)
+                && !suggestions.iter().any(|value| value == &item.url)
+            {
+                suggestions.push(item.url.clone());
+                if suggestions.len() == 8 {
+                    break;
+                }
+            }
+        }
+        suggestions
+    }
+
+    pub fn record_download_started(&mut self, url: &str, path: &str) {
+        self.downloads.retain(|entry| !(entry.url == url && entry.path == path));
+        self.downloads.insert(
+            0,
+            DownloadEntry {
+                url: url.to_string(),
+                path: path.to_string(),
+                status: "downloading".to_string(),
+                started_at: now_seconds(),
+                finished_at: 0,
+            },
+        );
+        self.downloads.truncate(MAX_DOWNLOADS);
+        self.save();
+    }
+
+    pub fn record_download_finished(&mut self, url: &str, path: Option<&str>, success: bool) {
+        let path = path.unwrap_or_default();
+        if let Some(entry) = self
+            .downloads
+            .iter_mut()
+            .find(|entry| entry.url == url && (path.is_empty() || entry.path == path))
+        {
+            entry.status = if success { "complete" } else { "failed" }.to_string();
+            entry.finished_at = now_seconds();
+        } else {
+            self.downloads.insert(
+                0,
+                DownloadEntry {
+                    url: url.to_string(),
+                    path: path.to_string(),
+                    status: if success { "complete" } else { "failed" }.to_string(),
+                    started_at: now_seconds(),
+                    finished_at: now_seconds(),
+                },
+            );
+        }
+        self.downloads.truncate(MAX_DOWNLOADS);
+        self.save();
+    }
+
+    pub fn clear_downloads(&mut self) {
+        self.downloads.clear();
+        self.save();
+    }
+
+    pub fn record_closed_tab(&mut self, tab: ClosedTab) {
+        if !is_http_url(&tab.url) {
+            return;
+        }
+        self.closed_tabs.retain(|item| item.url != tab.url);
+        self.closed_tabs.insert(0, tab);
+        self.closed_tabs.truncate(MAX_CLOSED_TABS);
+        self.save();
+    }
+
+    pub fn take_last_closed_tab(&mut self) -> Option<ClosedTab> {
+        let item = if self.closed_tabs.is_empty() {
+            None
+        } else {
+            Some(self.closed_tabs.remove(0))
+        };
+        self.save();
+        item
+    }
+
+    pub fn save_session(&mut self, tabs: Vec<SessionTab>, active_index: usize) {
+        if tabs.is_empty() {
+            self.session_tabs = vec![SessionTab::default()];
+            self.active_session_index = 0;
+        } else {
+            self.session_tabs = tabs;
+            self.active_session_index = active_index.min(self.session_tabs.len() - 1);
+        }
+        self.save();
+    }
+
+    pub fn permission(&self, origin: &str, kind: &str) -> Option<bool> {
+        self.permissions
+            .iter()
+            .find(|entry| entry.origin == origin && entry.kind == kind)
+            .map(|entry| entry.allowed)
+    }
+
+    pub fn set_permission(&mut self, origin: &str, kind: &str, allowed: bool) {
+        if let Some(entry) = self
+            .permissions
+            .iter_mut()
+            .find(|entry| entry.origin == origin && entry.kind == kind)
+        {
+            entry.allowed = allowed;
+            entry.updated_at = now_seconds();
+        } else {
+            self.permissions.push(SitePermission {
+                origin: origin.to_string(),
+                kind: kind.to_string(),
+                allowed,
+                updated_at: now_seconds(),
+            });
+        }
+        self.save();
+    }
+
+    pub fn forget_permission(&mut self, origin: &str, kind: &str) {
+        self.permissions
+            .retain(|entry| !(entry.origin == origin && entry.kind == kind));
+        self.save();
+    }
+
+    pub fn home_payload(&self) -> Value {
+        json!({
+            "bookmarks": self.bookmarks.iter().take(12).collect::<Vec<_>>(),
+            "recent": self.history.iter().take(8).collect::<Vec<_>>(),
+            "folders": self.folders,
+        })
+    }
+
+    pub fn ui_payload(&self) -> Value {
+        serde_json::to_value(self).unwrap_or(Value::Null)
+    }
+}
