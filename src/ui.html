@@ -147,28 +147,33 @@ function send(action, value = '') {
     window.ipc.postMessage(JSON.stringify({ action, value }));
   }
 }
+let addressSuggestionsEnabled = true;
 function navigate(value) {
   const trimmed = String(value || '').trim();
   if (!trimmed) return;
+  addressSuggestionsEnabled = false;
+  suggestionBox.classList.remove('open');
   address.value = trimmed;
+  address.blur();
   send('navigate', trimmed);
 }
 window.novaHostAction = function(action, value) { send(String(action || ''), String(value || '')); };
 const suggestionBox = document.getElementById('address-suggestions');
 let suggestionTimer = 0;
 address.addEventListener('input', () => {
+  addressSuggestionsEnabled = true;
   clearTimeout(suggestionTimer);
   const query = address.value.trim();
   if (!query) { suggestionBox.classList.remove('open'); return; }
   suggestionTimer = setTimeout(() => send('search-suggestions', query), 280);
 });
 address.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter') { event.preventDefault(); suggestionBox.classList.remove('open'); navigate(address.value); }
-  if (event.key === 'Escape') { suggestionBox.classList.remove('open'); address.blur(); }
+  if (event.key === 'Enter') { event.preventDefault(); navigate(address.value); }
+  if (event.key === 'Escape') { addressSuggestionsEnabled = false; suggestionBox.classList.remove('open'); address.blur(); }
 });
 address.addEventListener('focus', () => address.select());
 window.novaSuggestions = function(items, query) {
-  if (address.value.trim() !== String(query || '')) return;
+  if (!addressSuggestionsEnabled || address.value.trim() !== String(query || '')) return;
   suggestionBox.replaceChildren();
   (Array.isArray(items) ? items : []).slice(0, 8).forEach(item => {
     const button = document.createElement('button');
