@@ -502,11 +502,25 @@ impl BrowserLibrary {
         } else {
             fs::metadata(path).map(|metadata| metadata.len()).unwrap_or(0)
         };
-        if let Some(entry) = self
+
+        // Wry's shared WebContext can resolve the final destination after the
+        // initial callback has recorded the download. Prefer an exact path
+        // match, then update the active entry for this URL with the final path.
+        let entry_index = self
             .downloads
-            .iter_mut()
-            .find(|entry| entry.url == url && (path.is_empty() || entry.path == path))
-        {
+            .iter()
+            .position(|entry| entry.url == url && !path.is_empty() && entry.path == path)
+            .or_else(|| {
+                self.downloads
+                    .iter()
+                    .position(|entry| entry.url == url && entry.status == "downloading")
+            });
+
+        if let Some(index) = entry_index {
+            let entry = &mut self.downloads[index];
+            if !path.is_empty() {
+                entry.path = path.to_string();
+            }
             entry.status = if success { "complete" } else { "failed" }.to_string();
             entry.finished_at = now_seconds();
             entry.size_bytes = size_bytes;
