@@ -3291,12 +3291,28 @@ fn main() -> wry::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        AddressTarget, HOME_URL, escape_html, page_ipc_action_allowed, resolve_address,
-        safe_download_filename, unique_download_path,
+        AddressTarget, BrowserPrefs, HOME_URL, adblock_initialization_script, escape_html,
+        page_ipc_action_allowed, resolve_address, safe_download_filename,
+        selected_filter_lists, unique_download_path,
     };
     use adblock::{FilterSet, lists::ParseOptions};
     use serde_json::Value;
     use std::path::Path;
+
+    #[test]
+    fn default_shield_includes_adguard_base_and_tracking_lists() {
+        let selected = selected_filter_lists(&BrowserPrefs::default());
+        assert!(selected.contains(&"adguard-base"));
+        assert!(selected.contains(&"adguard-tracking"));
+    }
+
+    #[test]
+    fn shield_initialization_contains_popup_and_youtube_protections() {
+        let script = adblock_initialization_script(&BrowserPrefs::default());
+        assert!(script.contains("\"blockPopups\":true"));
+        assert!(script.contains("youtube.com"));
+        assert!(script.contains("novaTrySkipAd"));
+    }
 
     #[test]
     fn accepts_https_urls() {
