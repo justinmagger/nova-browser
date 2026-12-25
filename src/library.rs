@@ -404,6 +404,23 @@ impl BrowserLibrary {
         self.save();
     }
 
+    pub fn refresh_download_progress(&mut self) -> bool {
+        let mut changed = false;
+        for entry in self.downloads.iter_mut().filter(|entry| entry.status == "downloading") {
+            if let Ok(metadata) = fs::metadata(&entry.path) {
+                let current_size = metadata.len();
+                if current_size != entry.size_bytes {
+                    entry.size_bytes = current_size;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.save();
+        }
+        changed
+    }
+
     pub fn record_download_finished(&mut self, url: &str, path: Option<&str>, success: bool) {
         let path = path.unwrap_or_default();
         let size_bytes = if path.is_empty() {
