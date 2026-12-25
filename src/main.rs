@@ -2774,76 +2774,74 @@ fn make_page_view(
             }
         })
         ;
-    // Wry attaches download handlers to the shared WebContext. Keep NOVA's
-    // download policy on the first WebView only so the first decide-destination
-    // handler chooses and records one writable destination for every tab.
-    let builder = if id == 1 {
-        builder
-            .with_download_started_handler({
-                let download_library = Arc::clone(library);
-                let download_tabs = Rc::clone(tabs);
-                let download_chrome = Rc::clone(chrome);
-                let download_active = Rc::clone(active);
-                let download_status = Rc::clone(status);
-                move |url, path| {
-                    match download_destination(&url, path) {
-                        Ok(destination) if destination.is_absolute() => {
-                            info!("NOVA download started: {} -> {}", url, destination.display());
-                            *path = destination.clone();
-                            if let Ok(mut data) = download_library.lock() {
-                                data.record_download_started(&url, &destination.to_string_lossy());
-                            }
-                            sync_library_pages(&download_tabs, &download_library);
-                            true
+    // Wry registers each WebView's download callbacks on the shared WebContext.
+    // Therefore every tab must use the same path-selection logic. The callback
+    // is deliberately deterministic: all registered handlers choose the same
+    // destination for the same WebKit download instead of later tabs replacing
+    // it with Wry's default Downloads path.
+    let builder = builder
+        .with_download_started_handler({
+            let download_library = Arc::clone(library);
+            let download_tabs = Rc::clone(tabs);
+            let download_chrome = Rc::clone(chrome);
+            let download_active = Rc::clone(active);
+            let download_status = Rc::clone(status);
+            move |url, path| {
+                match download_destination(&url, path) {
+                    Ok(destination) if destination.is_absolute() => {
+                        info!("NOVA download started: {} -> {}", url, destination.display());
+                        *path = destination.clone();
+                        if let Ok(mut data) = download_library.lock() {
+                            data.record_download_started(&url, &destination.to_string_lossy());
                         }
-                        Ok(destination) => {
-                            let message = format!("Download could not start: invalid destination {}", destination.display());
-                            warn!("{message}");
-                            set_status(message, &download_chrome, &download_tabs, &download_active, &download_status);
-                            false
-                        }
-                        Err(error) => {
-                            let message = format!("Download could not start: {error}");
-                            warn!("{message}");
-                            set_status(message, &download_chrome, &download_tabs, &download_active, &download_status);
-                            false
-                        }
+                        sync_library_pages(&download_tabs, &download_library);
+                        true
+                    }
+                    Ok(destination) => {
+                        let message = format!("Download could not start: invalid destination {}", destination.display());
+                        warn!("{message}");
+                        set_status(message, &download_chrome, &download_tabs, &download_active, &download_status);
+                        false
+                    }
+                    Err(error) => {
+                        let message = format!("Download could not start: {error}");
+                        warn!("{message}");
+                        set_status(message, &download_chrome, &download_tabs, &download_active, &download_status);
+                        false
                     }
                 }
-            })
-            .with_download_completed_handler({
-                let download_library = Arc::clone(library);
-                let download_tabs = Rc::clone(tabs);
-                let download_chrome = Rc::clone(chrome);
-                let download_active = Rc::clone(active);
-                let download_status = Rc::clone(status);
-                move |url, path, success| {
-                    let path_text = path.as_ref().map(|value| value.to_string_lossy().to_string());
-                    if let Ok(mut data) = download_library.lock() {
-                        data.record_download_finished(&url, path_text.as_deref(), success);
-                    }
-                    sync_library_pages(&download_tabs, &download_library);
-                    if success {
-                        if let Some(path) = path {
-                            info!("NOVA download completed: {} -> {}", url, path.display());
-                        } else {
-                            info!("NOVA download completed: {url}");
-                        }
+            }
+        })
+        .with_download_completed_handler({
+            let download_library = Arc::clone(library);
+            let download_tabs = Rc::clone(tabs);
+            let download_chrome = Rc::clone(chrome);
+            let download_active = Rc::clone(active);
+            let download_status = Rc::clone(status);
+            move |url, path, success| {
+                let path_text = path.as_ref().map(|value| value.to_string_lossy().to_string());
+                if let Ok(mut data) = download_library.lock() {
+                    data.record_download_finished(&url, path_text.as_deref(), success);
+                }
+                sync_library_pages(&download_tabs, &download_library);
+                if success {
+                    if let Some(path) = path {
+                        info!("NOVA download completed: {} -> {}", url, path.display());
                     } else {
-                        warn!("NOVA download failed: {url}");
-                        set_status(
-                            "Download failed. Check the connection and Downloads folder.",
-                            &download_chrome,
-                            &download_tabs,
-                            &download_active,
-                            &download_status,
-                        );
+                        info!("NOVA download completed: {url}");
                     }
+                } else {
+                    warn!("NOVA download failed: {url}");
+                    set_status(
+                        "Download failed. Check the connection and Downloads folder.",
+                        &download_chrome,
+                        &download_tabs,
+                        &download_active,
+                        &download_status,
+                    );
                 }
-            })
-    } else {
-        builder
-    };
+            }
+        });
     let builder = builder
         .with_navigation_handler(move |url| {
             let parsed = Url::parse(&url);
