@@ -3342,6 +3342,7 @@ fn main() -> wry::Result<()> {
                         &chrome_for_ipc,
                         &status_for_ipc,
                         &preferences_for_ipc,
+                        &library_for_ipc,
                     );
                 }
                 "back" => {
@@ -3416,6 +3417,7 @@ fn main() -> wry::Result<()> {
                             &restore_fullscreen_for_ipc,
                             &size_for_ipc,
                             &shield_for_ipc,
+                            &library_for_ipc,
                         )
                     };
                     match page_result {
@@ -3464,6 +3466,8 @@ fn main() -> wry::Result<()> {
                                         )
                                     ),
                                     url: "nova://settings".to_string(),
+                                    pinned: false,
+                                    group: String::new(),
                                     view,
                                 });
                                 active_for_ipc.set(id);
@@ -3516,6 +3520,7 @@ fn main() -> wry::Result<()> {
                             &restore_fullscreen_for_ipc,
                             &size_for_ipc,
                             &shield_for_ipc,
+                            &library_for_ipc,
                         )
                     };
                     match page_result {
@@ -3539,6 +3544,8 @@ fn main() -> wry::Result<()> {
                                     "chrome.new_tab",
                                 ),
                                 url: HOME_URL.to_string(),
+                                pinned: false,
+                                group: String::new(),
                                 view,
                             });
                             active_for_ipc.set(id);
