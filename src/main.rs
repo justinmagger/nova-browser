@@ -1913,19 +1913,6 @@ fn merge_search_suggestions(mut local: Vec<String>, remote: Vec<String>) -> Vec<
     local
 }
 
-fn send_library_to_chrome(chrome: &SharedChrome, library: &SharedLibrary, section: &str) {
-    let payload = library.lock().map(|data| data.ui_payload()).unwrap_or(Value::Null);
-    let Ok(payload) = serde_json::to_string(&payload) else { return };
-    let Ok(section) = serde_json::to_string(section) else { return };
-    let chrome_view = { chrome.borrow().clone() };
-    if let Some(view) = chrome_view {
-        let script = format!("window.novaLibraryRender && window.novaLibraryRender({payload}, {section});");
-        if let Err(err) = view.evaluate_script(&script) {
-            warn!("NOVA library view could not be updated: {err}");
-        }
-    }
-}
-
 fn sync_bookmark_bar(chrome: &SharedChrome, library: &SharedLibrary) {
     let bookmarks = library
         .lock()
@@ -3965,11 +3952,11 @@ fn main() -> wry::Result<()> {
                 "remove-bookmark" => {
                     if let Ok(mut data) = library_for_ipc.lock() { data.remove_bookmark(value); }
                     sync_bookmark_bar(&chrome_for_ipc, &library_for_ipc);
-                    send_library_to_chrome(&chrome_for_ipc, &library_for_ipc, "bookmarks");
+                    sync_library_pages(&tabs_for_ipc, &library_for_ipc);
                 }
                 "add-folder" => {
                     if let Ok(mut data) = library_for_ipc.lock() { data.add_folder(value); }
-                    send_library_to_chrome(&chrome_for_ipc, &library_for_ipc, "bookmarks");
+                    sync_library_pages(&tabs_for_ipc, &library_for_ipc);
                 }
                 "move-bookmark" => {
                     if let Ok(payload) = serde_json::from_str::<Value>(value) {
@@ -3978,15 +3965,15 @@ fn main() -> wry::Result<()> {
                         if let Ok(mut data) = library_for_ipc.lock() { data.move_bookmark(url, folder); }
                     }
                     sync_bookmark_bar(&chrome_for_ipc, &library_for_ipc);
-                    send_library_to_chrome(&chrome_for_ipc, &library_for_ipc, "bookmarks");
+                    sync_library_pages(&tabs_for_ipc, &library_for_ipc);
                 }
                 "clear-history" => {
                     if let Ok(mut data) = library_for_ipc.lock() { data.clear_history(); }
-                    send_library_to_chrome(&chrome_for_ipc, &library_for_ipc, "history");
+                    sync_library_pages(&tabs_for_ipc, &library_for_ipc);
                 }
                 "clear-downloads" => {
                     if let Ok(mut data) = library_for_ipc.lock() { data.clear_downloads(); }
-                    send_library_to_chrome(&chrome_for_ipc, &library_for_ipc, "downloads");
+                    sync_library_pages(&tabs_for_ipc, &library_for_ipc);
                 }
                 "open-library-item" => {
                     navigate_tab(active_for_ipc.get(), value, &tabs_for_ipc, &active_for_ipc,
@@ -4007,7 +3994,7 @@ fn main() -> wry::Result<()> {
                             warn!("Closed NOVA tab could not be restored: {err}");
                         }
                     }
-                    send_library_to_chrome(&chrome_for_ipc, &library_for_ipc, "closed");
+                    sync_library_pages(&tabs_for_ipc, &library_for_ipc);
                 }
                 "open-download" => open_download_path(value, false),
                 "show-download" => open_download_path(value, true),
