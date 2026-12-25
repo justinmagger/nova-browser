@@ -698,6 +698,24 @@ mod tests {
     }
 
     #[test]
+    fn repeated_shared_context_download_callbacks_keep_one_library_entry() {
+        let mut data = BrowserLibrary::default();
+        let url = "https://example.com/archive.iso";
+        let path = "/tmp/nova-test-downloads/archive.iso";
+
+        data.record_download_started(url, path);
+        data.record_download_started(url, path);
+        assert_eq!(data.downloads.len(), 1);
+        assert_eq!(data.downloads[0].status, "downloading");
+
+        data.record_download_finished(url, Some(path), true);
+        data.record_download_finished(url, Some(path), true);
+        assert_eq!(data.downloads.len(), 1);
+        assert_eq!(data.downloads[0].status, "complete");
+        assert_eq!(data.downloads[0].path, path);
+    }
+
+    #[test]
     fn local_library_round_trips_as_json() {
         let mut data = BrowserLibrary::default();
         data.bookmarks.push(super::Bookmark {
