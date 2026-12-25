@@ -3327,7 +3327,7 @@ fn resize_webviews(
 
 fn main() -> wry::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    info!("NOVA 0.4.11 startet – cosmetic and ad-script filtering improvements");
+    info!("NOVA 0.5.0 startet – local library, permissions, sessions and privacy improvements");
 
     let preferences: SharedPrefs = Rc::new(RefCell::new(load_preferences()));
     let startup_prefs = preferences.borrow().clone();
