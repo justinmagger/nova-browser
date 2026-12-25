@@ -2941,6 +2941,7 @@ fn make_page_view(
                         if let Ok(mut data) = library_for_load.lock() {
                             data.record_history(&visited_url, &title);
                         }
+                        sync_home_pages(&tabs_for_load, &library_for_load);
                     }
                 }
             }
@@ -3021,6 +3022,7 @@ fn make_page_view(
                             }
                             _ => {}
                         }
+                        sync_home_pages(&tabs_for_page_ipc, &library_for_page_ipc);
                         let payload = library_for_page_ipc.lock()
                             .map(|data| data.home_payload()).unwrap_or(Value::Null);
                         if let (Some((view, _)), Ok(encoded)) = (
@@ -3962,6 +3964,8 @@ fn main() -> wry::Result<()> {
                                 }
                             }
                             sync_bookmark_bar(&chrome_for_ipc, &library_for_ipc);
+                            sync_library_pages(&tabs_for_ipc, &library_for_ipc);
+                            sync_home_pages(&tabs_for_ipc, &library_for_ipc);
                         }
                     }
                 }
@@ -3969,10 +3973,12 @@ fn main() -> wry::Result<()> {
                     if let Ok(mut data) = library_for_ipc.lock() { data.remove_bookmark(value); }
                     sync_bookmark_bar(&chrome_for_ipc, &library_for_ipc);
                     sync_library_pages(&tabs_for_ipc, &library_for_ipc);
+                    sync_home_pages(&tabs_for_ipc, &library_for_ipc);
                 }
                 "add-folder" => {
                     if let Ok(mut data) = library_for_ipc.lock() { data.add_folder(value); }
                     sync_library_pages(&tabs_for_ipc, &library_for_ipc);
+                    sync_home_pages(&tabs_for_ipc, &library_for_ipc);
                 }
                 "move-bookmark" => {
                     if let Ok(payload) = serde_json::from_str::<Value>(value) {
@@ -3982,10 +3988,12 @@ fn main() -> wry::Result<()> {
                     }
                     sync_bookmark_bar(&chrome_for_ipc, &library_for_ipc);
                     sync_library_pages(&tabs_for_ipc, &library_for_ipc);
+                    sync_home_pages(&tabs_for_ipc, &library_for_ipc);
                 }
                 "clear-history" => {
                     if let Ok(mut data) = library_for_ipc.lock() { data.clear_history(); }
                     sync_library_pages(&tabs_for_ipc, &library_for_ipc);
+                    sync_home_pages(&tabs_for_ipc, &library_for_ipc);
                 }
                 "clear-downloads" => {
                     if let Ok(mut data) = library_for_ipc.lock() { data.clear_downloads(); }
