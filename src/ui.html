@@ -178,11 +178,12 @@ window.novaSuggestions = function(items) {
   });
   suggestionBox.classList.toggle('open', suggestionBox.childElementCount > 0);
 };
+const defaultQuickBookmarks = document.getElementById('quick-bookmarks').innerHTML;
 window.novaLibrarySync = function(bookmarks) {
   const host = document.getElementById('quick-bookmarks');
   if (!host) return;
   const items = Array.isArray(bookmarks) ? bookmarks.slice(0, 6) : [];
-  if (!items.length) return;
+  if (!items.length) { host.innerHTML = defaultQuickBookmarks; return; }
   host.replaceChildren();
   items.forEach(item => {
     const button = document.createElement('button');
@@ -242,12 +243,14 @@ window.novaSync = function(state) {
       button.addEventListener('click', () => send('activate-tab', tabId));
       button.addEventListener('contextmenu', event => {
         event.preventDefault();
-        const choice = prompt('Tab actions: pin / group / duplicate / close-others', tab.pinned ? 'unpin' : 'pin');
+        const currentlyPinned = button.classList.contains('pinned');
+        const currentGroup = button.dataset.group || '';
+        const choice = prompt('Tab actions: pin / group / duplicate / close-others', currentlyPinned ? 'unpin' : 'pin');
         if (!choice) return;
         const action = choice.trim().toLowerCase();
         if (action === 'pin' || action === 'unpin') send('toggle-pin', tabId);
         else if (action === 'group') {
-          const group = prompt('Group name', tab.group || '');
+          const group = prompt('Group name', currentGroup);
           if (group !== null) send('set-tab-group', JSON.stringify({id: Number(tabId), group}));
         } else if (action === 'duplicate') send('duplicate-tab', tabId);
         else if (action === 'close-others') send('close-other-tabs', tabId);
