@@ -108,9 +108,9 @@ NOVA now includes a local browser library and a refreshed toolbar/home experienc
 
 ### Browser library
 - Save and remove bookmarks from the toolbar (Ctrl+D).
-- Organize bookmarks into local folders and open them from the library.
+- Organize bookmarks into local folders, filter by folder and open them from the library.
 - Browse, filter and clear local history (Ctrl+H).
-- View finished, failed and active download states, open downloaded files or reveal their folder (Ctrl+J).
+- View finished, failed and active download states, see live bytes received, retry interrupted/failed transfers, open files or reveal their folder (Ctrl+J).
 - Restore recently closed pages (Ctrl+Shift+T).
 - Store and restore the open tab session, including pinned tabs and tab groups.
 - Review and forget persistent per-origin website permission decisions.
@@ -118,13 +118,13 @@ NOVA now includes a local browser library and a refreshed toolbar/home experienc
 ### Privacy and search
 - Browser data is written separately from the WebKit cookie/profile directory to $XDG_DATA_HOME/nova-browser/browser-data.json (or ~/.local/share/nova-browser/browser-data.json).
 - The data file is written atomically and uses owner-only permissions on Unix-like systems.
-- Search suggestions combine local search/history matches with the optional local SearXNG /autocompleter endpoint. Search queries continue to use NOVA Search; no third-party search engine is substituted.
+- Search suggestions combine local search/history matches with the optional local SearXNG /autocompleter endpoint asynchronously. Search queries continue to use NOVA Search; no third-party search engine is substituted. Optional direct-search shortcuts: !yt, !w, !gh and !r.
 - Website permissions are asked per origin. Users can choose one-time or persistent allow/block decisions.
 - NOVA Shield can be paused/resumed for the current site from the toolbar. This adds/removes the current host from the Shield allowlist.
 
 ### Downloads and known platform limits
 - Download destination names are sanitized and existing files are not intentionally overwritten.
-- Wry 0.58.2 exposes download-start and download-completed callbacks, but not a byte-progress callback. NOVA therefore shows truthful states (downloading, complete, failed) instead of fabricated percentage values.
+- Wry 0.58.2 exposes download-start and download-completed callbacks, but not a total-byte progress callback. NOVA displays actual bytes received plus an indeterminate running indicator, rather than inventing a percentage.
 - WebKitGTK content blocking remains a subset of full uBlock Origin/Brave functionality; some advanced filters and some first-party video ads may remain.
 
 ### Tab interactions
