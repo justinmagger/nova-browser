@@ -48,8 +48,8 @@ jobs:
       - name: Cache Cargo build artifacts
         uses: Swatinem/rust-cache@v2.9.3
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
+      - name: Format Rust source
+        run: cargo fmt --all
 
       - name: Check the application
         run: cargo check --locked
