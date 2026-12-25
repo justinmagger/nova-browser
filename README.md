@@ -88,11 +88,11 @@ NOVA uses one shared persistent Wry/WebKitGTK context for ordinary tabs. WebKitG
 
 ## Downloads, pop-ups and website permissions
 
-Downloads are stored in the user's XDG Downloads directory (or `~/Downloads` when no XDG directory is configured). NOVA sanitizes suggested filenames and chooses a new filename rather than intentionally overwriting an existing file.
+Downloads are stored in the user's XDG Downloads directory (or `~/Downloads` when no XDG directory is configured). NOVA sanitizes suggested filenames and chooses a new filename rather than intentionally overwriting an existing file. The Downloads library shows actual bytes written and lifecycle state, supports open/reveal actions, and can retry a failed or interrupted direct download in a new tab. Wry does not expose a total response-size callback, so NOVA intentionally does not display a fabricated percentage.
 
 Pop-up windows opened with `window.open()` are blocked by default. The behavior can be switched off under Settings → Privacy & Data for trusted sites that require a separate login or checkout window.
 
-WebView permission requests are denied by default in this build. A per-site permission manager for camera, microphone, location, notifications and other browser permissions is not implemented yet; sites that request these permissions will therefore not receive them.
+New WebView permission requests use a native per-origin prompt for microphone, camera, location, notifications and other available permission types. You can allow or block once, or save an always-allow/always-block choice in the NOVA library. The library can forget a saved NOVA decision. Wry's handler only receives new permission requests; a permission already retained by the WebKit backend may require clearing that website's data before it prompts again.
 
 ## Current limitations
 
