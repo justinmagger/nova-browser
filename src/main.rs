@@ -752,11 +752,10 @@ fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
     let config = json!({
         "enabled": prefs.adblock_enabled,
         "blockPopups": prefs.block_popups,
-        "domains": adblock_domains_for_mode(&prefs.adblock_mode),
         "allowlist": prefs.adblock_allowlist.lines().map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>(),
     });
     let config_json = serde_json::to_string(&config)
-        .unwrap_or_else(|_| "{\"enabled\":false,\"domains\":[],\"allowlist\":[]}".to_string());
+        .unwrap_or_else(|_| "{\"enabled\":false,\"blockPopups\":true,\"allowlist\":[]}".to_string());
 
     format!(
         r#"
@@ -770,20 +769,9 @@ fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
     const host = (location.hostname || '').toLowerCase();
     return state.config.allowlist.some(domain => state.hostMatches(host, domain));
   }};
-  state.shouldBlock = rawUrl => {{
-    if (!state.config.enabled || state.pageIsAllowed() || !rawUrl) return false;
-    try {{
-      const url = new URL(String(rawUrl), location.href);
-      if (!['http:','https:'].includes(url.protocol)) return false;
-      const host = url.hostname.toLowerCase();
-      const page = (location.hostname || '').toLowerCase();
-      if (!host || !page || host === page || host.endsWith('.' + page) || page.endsWith('.' + host)) return false;
-      return state.config.domains.some(domain => state.hostMatches(host, domain));
-    }} catch (_) {{ return false; }}
-  }};
   if (!window[key]) Object.defineProperty(window, key, {{ value: state, configurable: false }});
 
-  // Keep the popup setting live without adding a DOM observer to every page.
+  // Keep the popup setting live without adding a DOM observer or wrapping every request.
   if (typeof window.open === 'function') {{
     if (!window.__NOVA_ORIGINAL_OPEN__) {{
       Object.defineProperty(window, '__NOVA_ORIGINAL_OPEN__', {{
@@ -793,43 +781,9 @@ fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
     window.open = incoming.blockPopups ? function() {{ return null; }} : window.__NOVA_ORIGINAL_OPEN__;
   }}
 
-  // Native WebKit rules do almost all blocking. These wrappers are a small
-  // fallback for the host-only rules that WebKit could not compile.
-  if (typeof window.fetch === 'function' && !state.fetchWrapped) {{
-    const nativeFetch = window.fetch.bind(window);
-    window.fetch = function(input, init) {{
-      const url = typeof input === 'string' || input instanceof URL ? input : (input && input.url);
-      if (state.shouldBlock(url)) return Promise.reject(new TypeError('Blocked by NOVA Shield'));
-      return nativeFetch(input, init);
-    }};
-    state.fetchWrapped = true;
-  }}
-  if (window.XMLHttpRequest && !state.xhrWrapped) {{
-    const originalOpen = XMLHttpRequest.prototype.open;
-    const originalSend = XMLHttpRequest.prototype.send;
-    XMLHttpRequest.prototype.open = function(method, url, ...rest) {{
-      this.__novaShieldUrl = url;
-      return originalOpen.call(this, method, url, ...rest);
-    }};
-    XMLHttpRequest.prototype.send = function(...args) {{
-      if (state.shouldBlock(this.__novaShieldUrl)) {{
-        try {{ this.abort(); }} catch (_) {{}}
-        return;
-      }}
-      return originalSend.apply(this, args);
-    }};
-    state.xhrWrapped = true;
-  }}
-  if (navigator.sendBeacon && !state.beaconWrapped) {{
-    const nativeBeacon = navigator.sendBeacon.bind(navigator);
-    try {{
-      navigator.sendBeacon = (url, data) => state.shouldBlock(url) ? false : nativeBeacon(url, data);
-      state.beaconWrapped = true;
-    }} catch (_) {{}}
-  }}
-
-  // The YouTube helper runs only on YouTube. Ordinary pages get no timer,
-  // recursive DOM observers, selector scans or generic class/id IPC traffic.
+  // Network filtering is handled by WebKit's compiled native content blocker.
+  // Only run the small ad-skip helper on YouTube; normal sites get no timers,
+  // observers, XHR/fetch/beacon wrappers or page-wide DOM scans.
   const youtube = /(^|\.)youtube\.com$/i.test((location.hostname || '').toLowerCase());
   if (!incoming.enabled || state.pageIsAllowed() || !youtube) {{
     if (window.__NOVA_YOUTUBE_SKIP_TIMER__) {{
@@ -4628,6 +4582,9 @@ mod tests {
         assert!(script.contains("youtube\\.com"));
         assert!(script.contains("trySkipAd"));
         assert!(!script.contains("new MutationObserver"));
+        assert!(!script.contains("XMLHttpRequest"));
+        assert!(!script.contains("fetchWrapped"));
+        assert!(!script.contains("sendBeacon"));
         assert!(!script.contains("querySelectorAll('body *')"));
     }
 
@@ -4725,13 +4682,17 @@ mod tests {
     }
 
     #[test]
-    fn adblock_script_contains_balanced_domains_and_allowlist() {
+    fn adblock_script_keeps_allowlist_and_avoids_per_request_wrappers() {
         let mut prefs = super::BrowserPrefs::default();
         prefs.adblock_allowlist = "example.com".to_string();
         let script = super::adblock_initialization_script(&prefs);
-        assert!(script.contains("doubleclick.net"));
         assert!(script.contains("example.com"));
-        assert!(script.contains("Blocked by NOVA Shield"));
+        assert!(script.contains("state.pageIsAllowed"));
+        assert!(!script.contains("doubleclick.net"));
+        assert!(!script.contains("Blocked by NOVA Shield"));
+        assert!(!script.contains("XMLHttpRequest"));
+        assert!(!script.contains("fetchWrapped"));
+        assert!(!script.contains("sendBeacon"));
     }
 
     #[test]
@@ -4759,6 +4720,7 @@ mod tests {
         assert!(rules.as_array().is_some());
         let text = String::from_utf8(json_bytes).expect("UTF-8 JSON");
         assert!(text.contains("ytp-ad-overlay-container"));
+        assert!(text.contains("doubleclick"), "compiled native rules retain the built-in host block rules");
         // adblock-rust converts ABP host patterns to WebKit regular expressions
         // (for example, the dots in youtube.com are escaped). Check the stable
         // endpoint path rather than the uncompiled source-rule spelling.
