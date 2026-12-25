@@ -774,7 +774,9 @@ fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
   const previous = window[key];
   if (previous) {{
     previous.config = incoming;
-    if (!incoming.enabled && window.__NOVA_YOUTUBE_SKIP_TIMER__) {{
+    const currentHost = (location.hostname || '').toLowerCase();
+    const isAllowed = incoming.allowlist.some(domain => currentHost === domain || currentHost.endsWith('.' + domain));
+    if ((!incoming.enabled || isAllowed) && window.__NOVA_YOUTUBE_SKIP_TIMER__) {{
       clearInterval(window.__NOVA_YOUTUBE_SKIP_TIMER__);
       window.__NOVA_YOUTUBE_SKIP_TIMER__ = null;
     }} else {{
