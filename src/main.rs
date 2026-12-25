@@ -1410,9 +1410,10 @@ fn safe_download_filename(suggested_path: &Path, source_url: &str) -> String {
         .and_then(|url| {
             url.path_segments()
                 .and_then(|mut segments| segments.next_back())
+                .map(str::to_string)
         })
         .filter(|name| !name.trim().is_empty());
-    let candidate = suggested.or(from_url).unwrap_or("download");
+    let candidate = suggested.or(from_url.as_deref()).unwrap_or("download");
     let sanitized: String = candidate
         .chars()
         .filter(|character| !character.is_control() && !matches!(character, '/' | '\\' | '\0'))
