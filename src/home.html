@@ -63,7 +63,14 @@ applyHomeLocale('__CURRENT_LANGUAGE__');
 document.getElementById('nova-search-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const query = document.getElementById('nova-search-input').value.trim();
-  if (query && window.ipc) window.ipc.postMessage(JSON.stringify({ action: 'search', value: query }));
+  if (!query) return;
+
+  // Keep the start-page search independent from the optional native IPC
+  // bridge. Navigating the current WebView directly is reliable even when
+  // the internal-page message is rejected or unavailable.
+  const searchUrl = new URL('https://duckduckgo.com/');
+  searchUrl.searchParams.set('q', query);
+  window.location.assign(searchUrl.toString());
 });
 </script>
 </body>
