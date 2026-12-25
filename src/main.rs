@@ -1586,7 +1586,6 @@ fn download_destination(source_url: &str, suggested_path: &Path) -> Result<PathB
 /// expose browser-wide preferences or destructive actions to arbitrary origins.
 fn page_ipc_action_allowed(raw_page_url: &str, action: &str) -> bool {
     let is_settings_page = raw_page_url == "nova://settings";
-    let is_web_page = valid_cosmetic_page_url(raw_page_url);
     let parsed = Url::parse(raw_page_url);
     let is_internal_search_page = raw_page_url == HOME_URL
         || (!raw_page_url.trim().is_empty() && !raw_page_url.contains("://") && parsed.is_err());
@@ -5064,8 +5063,8 @@ mod tests {
     }
 
     #[test]
-    fn cosmetic_ipc_is_only_allowed_from_http_pages() {
-        assert!(page_ipc_action_allowed(
+    fn cosmetic_filtering_is_applied_by_native_page_load_not_page_ipc() {
+        assert!(!page_ipc_action_allowed(
             "https://example.com/",
             "nova-cosmetic-resources"
         ));
