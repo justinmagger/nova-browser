@@ -2724,6 +2724,7 @@ fn make_page_view(
         })
         .with_download_started_handler({
             let download_library = Arc::clone(library);
+            let download_tabs = Rc::clone(tabs);
             move |url, path| {
                 match download_destination(&url, path) {
                     Ok(destination) => {
@@ -2732,6 +2733,7 @@ fn make_page_view(
                         if let Ok(mut data) = download_library.lock() {
                             data.record_download_started(&url, &destination.to_string_lossy());
                         }
+                        sync_library_pages(&download_tabs, &download_library);
                         true
                     }
                     Err(error) => {
@@ -2743,11 +2745,13 @@ fn make_page_view(
         })
         .with_download_completed_handler({
             let download_library = Arc::clone(library);
+            let download_tabs = Rc::clone(tabs);
             move |url, path, success| {
                 let path_text = path.as_ref().map(|value| value.to_string_lossy().to_string());
                 if let Ok(mut data) = download_library.lock() {
                     data.record_download_finished(&url, path_text.as_deref(), success);
                 }
+                sync_library_pages(&download_tabs, &download_library);
                 if success {
                     if let Some(path) = path {
                         info!("NOVA download completed: {} -> {}", url, path.display());
