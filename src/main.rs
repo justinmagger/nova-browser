@@ -1910,6 +1910,27 @@ fn sync_bookmark_bar(chrome: &SharedChrome, library: &SharedLibrary) {
     }
 }
 
+fn sync_bookmark_state(
+    chrome: &SharedChrome,
+    tabs: &SharedTabs,
+    active: &SharedActive,
+    library: &SharedLibrary,
+) {
+    let current_url = {
+        let current = tabs.borrow();
+        current.iter().find(|tab| tab.id == active.get()).map(|tab| tab.url.clone())
+    }.unwrap_or_default();
+    let saved = library.lock().map(|data| data.is_bookmarked(&current_url)).unwrap_or(false);
+    let payload = json!({"saved": saved});
+    if let Ok(payload) = serde_json::to_string(&payload) {
+        let chrome_view = { chrome.borrow().clone() };
+        if let Some(view) = chrome_view {
+            let script = format!("window.novaBookmarkState && window.novaBookmarkState({payload});");
+            let _ = view.evaluate_script(&script);
+        }
+    }
+}
+
 fn sync_shield_site_button(
     chrome: &SharedChrome,
     tabs: &SharedTabs,
@@ -2719,6 +2740,12 @@ fn make_page_view(
                         &tabs_for_navigation,
                         &active_for_navigation,
                         &prefs_for_navigation,
+                    );
+                    sync_bookmark_state(
+                        &chrome_for_navigation,
+                        &tabs_for_navigation,
+                        &active_for_navigation,
+                        &library_for_navigation,
                     );
                 }
             }
@@ -4139,6 +4166,7 @@ fn main() -> wry::Result<()> {
                 &status_for_ipc,
             );
             sync_bookmark_bar(&chrome_for_ipc, &library_for_ipc);
+            sync_bookmark_state(&chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &library_for_ipc);
             sync_shield_site_button(
                 &chrome_for_ipc,
                 &tabs_for_ipc,
@@ -4151,6 +4179,7 @@ fn main() -> wry::Result<()> {
     *chrome.borrow_mut() = Some(Rc::new(chrome_view));
     sync_chrome(&chrome, &tabs, &active, &status);
     sync_bookmark_bar(&chrome, &library);
+    sync_bookmark_state(&chrome, &tabs, &active, &library);
     sync_shield_site_button(&chrome, &tabs, &active, &preferences);
     apply_chrome_preferences(&chrome, &startup_prefs);
 
