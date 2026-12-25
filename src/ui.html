@@ -170,7 +170,6 @@ let suggestionTimer = 0;
 address.addEventListener('input', () => {
   addressDraftActive = true;
   addressNavigationPending = false;
-  pendingHostAddress = null;
   addressSuggestionsEnabled = true;
   clearTimeout(suggestionTimer);
   const query = address.value.trim();
@@ -204,8 +203,8 @@ address.addEventListener('blur', () => {
   if (pendingHostAddress !== null) {
     lastHostAddress = pendingHostAddress;
     pendingHostAddress = null;
-    address.value = lastHostAddress === 'nova://start' ? '' : lastHostAddress;
   }
+  address.value = lastHostAddress === 'nova://start' ? '' : lastHostAddress;
 });
 document.addEventListener('pointerdown', (event) => {
   const target = event.target;
