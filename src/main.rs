@@ -2643,8 +2643,11 @@ fn resize_webviews(
             .map(|tab| (tab.id, Rc::clone(&tab.view)))
             .collect::<Vec<_>>()
     };
-    for (id, view) in page_views {
-        let bounds = if video_fullscreen.get() && id == active_id {
+    // Inactive WebViews already have page_bounds. Resizing every retained
+    // tab on each window resize needlessly crosses the GTK/WebKit boundary;
+    // only the visible page can affect the current frame.
+    if let Some((_, view)) = page_views.into_iter().find(|(id, _)| *id == active_id) {
+        let bounds = if video_fullscreen.get() {
             rect(0, 0, size.0, size.1)
         } else {
             page_bounds(size)
@@ -2661,7 +2664,19 @@ fn main() -> wry::Result<()> {
     let startup_prefs = preferences.borrow().clone();
 
     let filter_cache_dir = filter_cache_directory();
-    refresh_filter_list_cache(&filter_cache_dir, &startup_prefs);
+
+    // Never block browser startup on remote filter subscriptions. Use the
+    // last known-good cache immediately; refresh stale/missing lists off the
+    // UI thread so a slow network cannot make the window appear frozen.
+    let refresh_cache_dir = filter_cache_dir.clone();
+    let refresh_prefs = startup_prefs.clone();
+    std::thread::Builder::new()
+        .name("nova-filter-updater".to_string())
+        .spawn(move || refresh_filter_list_cache(&refresh_cache_dir, &refresh_prefs))
+        .unwrap_or_else(|err| {
+            warn!("NOVA Shield updater could not be started: {err}");
+            std::thread::spawn(|| {});
+        });
 
     let event_loop = EventLoop::new();
     let base_window = WindowBuilder::new()
