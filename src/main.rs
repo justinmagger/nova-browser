@@ -729,6 +729,7 @@ fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
     let config = json!({
         "enabled": prefs.adblock_enabled,
         "cosmeticEnabled": prefs.adblock_enabled,
+        "blockPopups": prefs.block_popups,
         "domains": adblock_domains_for_mode(&prefs.adblock_mode),
         "allowlist": prefs.adblock_allowlist.lines().map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>(),
     });
@@ -739,6 +740,11 @@ fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
         r#"
 (() => {{
   const incoming = {config_json};
+  // Keep the native new-window handler as the primary guard, and also
+  // neutralize window.open() when popup protection is enabled.
+  if (incoming.blockPopups && typeof window.open === 'function') {{
+    window.open = function() {{ return null; }};
+  }}
   const key = '__NOVA_SHIELD_STATE__';
   const previous = window[key];
   if (previous) {{ previous.config = incoming; try {{ previous.scan(document); if (previous.requestCosmetics) previous.requestCosmetics(); }} catch (_) {{}} return; }}
@@ -836,6 +842,16 @@ fn adblock_initialization_script(prefs: &BrowserPrefs) -> String {
 
 const FILTER_LISTS: &[(&str, &str)] = &[
     ("easylist", "https://easylist.to/easylist/easylist.txt"),
+    // AdGuard's uBlock-compatible Base and Tracking Protection subscriptions
+    // broaden maintained network-filter coverage.
+    (
+        "adguard-base",
+        "https://filters.adtidy.org/extension/ublock/filters/2.txt",
+    ),
+    (
+        "adguard-tracking",
+        "https://filters.adtidy.org/extension/ublock/filters/3.txt",
+    ),
     (
         "easyprivacy",
         "https://easylist.to/easylist/easyprivacy.txt",
@@ -1081,6 +1097,8 @@ fn selected_filter_lists(prefs: &BrowserPrefs) -> Vec<&'static str> {
     // native converter rather than executed as page scripts.
     let mut selected = vec![
         "easylist",
+        "adguard-base",
+        "adguard-tracking",
         "easyprivacy",
         "easylist-germany",
         "brave-unbreak",
