@@ -2,8 +2,8 @@
 
 ## 0.5.0 (unreleased)
 
-- Fixed address-bar drafts being discarded when a tab URL changes during typing; host updates are now queued until the user finishes editing or navigates.
-- Fixed downloads on shared WebKit contexts: every tab now registers the same deterministic, writable destination policy, preventing later tabs' default handlers from replacing the target; duplicate callbacks produce one library entry.
+- Fixed address-bar drafts being discarded on transient WebKit focus loss or tab URL synchronization; drafts now remain until explicit navigation, Escape or an outside click.
+- Hardened shared-context downloads with one managed destination handler, actual writable-directory probes, fallback folders and visible start/failure diagnostics.
 - Improved permission prompts with the committed page origin and a modal dialog attached to the NOVA window.
 - Improved bookmark toggling by reading the live WebKit URL/title rather than relying only on cached tab metadata; failures are now reported in the status bar.
 - Removed page-wide DOM scans, generic class/id harvesting and per-request fetch/XHR/beacon JavaScript wrappers from NOVA Shield's normal-page path; retained native WebKit network rules, URL-specific cosmetic filters applied at page load, and the YouTube-only helper to reduce browser benchmark overhead.
