@@ -3769,6 +3769,27 @@ fn main() -> wry::Result<()> {
                     );
                     persist_session(&tabs_for_ipc, &active_for_ipc, &library_for_ipc);
                 }
+                "open-library" => {
+                    let id = next_id_for_ipc.get();
+                    next_id_for_ipc.set(id.saturating_add(1));
+                    let section = match value {
+                        "history" | "downloads" | "closed" | "permissions" => value,
+                        _ => "bookmarks",
+                    };
+                    match create_library_tab(
+                        id, section, &web_context_for_ipc, &fixed_for_ipc, &size_for_ipc,
+                        &tabs_for_ipc, &active_for_ipc, &chrome_for_ipc, &status_for_ipc,
+                        &preferences_for_ipc, &window_for_ipc, &fullscreen_for_ipc,
+                        &video_fullscreen_for_ipc, &restore_fullscreen_for_ipc,
+                        &shield_for_ipc, &library_for_ipc,
+                    ) {
+                        Ok(()) => set_status(
+                            format!("NOVA Library · {section}"),
+                            &chrome_for_ipc, &tabs_for_ipc, &active_for_ipc, &status_for_ipc,
+                        ),
+                        Err(err) => warn!("NOVA Library could not be opened: {err}"),
+                    }
+                }
                 "open-settings" => {
                     let id = next_id_for_ipc.get();
                     next_id_for_ipc.set(id.saturating_add(1));
