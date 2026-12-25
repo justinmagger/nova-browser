@@ -2774,11 +2774,9 @@ fn make_page_view(
             }
         })
         ;
-    // Wry registers each WebView's download callbacks on the shared WebContext.
-    // Therefore every tab must use the same path-selection logic. The callback
-    // is deliberately deterministic: all registered handlers choose the same
-    // destination for the same WebKit download instead of later tabs replacing
-    // it with Wry's default Downloads path.
+    // Wry attaches every WebView's download handler to the shared WebContext.
+    // Register the same deterministic destination policy for every tab so
+    // every decide-destination callback agrees on one writable file path.
     let builder = builder
         .with_download_started_handler({
             let download_library = Arc::clone(library);
@@ -5083,6 +5081,33 @@ mod tests {
     fn rejects_filter_downloads_over_the_size_limit() {
         let oversized = "x".repeat(super::MAX_FILTER_LIST_BYTES + 1);
         assert!(!super::valid_filter_list(&oversized));
+    }
+
+    #[test]
+    fn shared_context_download_handlers_choose_the_same_destination() {
+        let root = std::env::temp_dir().join(format!(
+            "nova-download-determinism-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).expect("temporary test root");
+        let download_dir = root.join("downloads");
+
+        let first = download_destination_from_candidates(
+            [download_dir.clone()],
+            "https://example.com/archive.iso",
+            Path::new("archive.iso"),
+        )
+        .expect("first download destination");
+        let second = download_destination_from_candidates(
+            [download_dir.clone()],
+            "https://example.com/archive.iso",
+            Path::new("archive.iso"),
+        )
+        .expect("second download destination");
+
+        assert_eq!(first, second);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
