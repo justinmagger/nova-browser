@@ -2876,6 +2876,7 @@ fn make_page_view(
                             }
                             _ => {}
                         }
+                        sync_bookmark_bar(&chrome_for_page_ipc, &library_for_page_ipc);
                         let refreshed = library_for_page_ipc.lock()
                             .map(|data| data.ui_payload()).unwrap_or(Value::Null);
                         if let (Some((view, _)), Ok(encoded), Ok(section)) = (
