@@ -8,6 +8,7 @@ use std::{
 };
 
 const MAX_HISTORY: usize = 5_000;
+const MAX_BOOKMARKS: usize = 2_000;
 const MAX_SEARCH_HISTORY: usize = 250;
 const MAX_DOWNLOADS: usize = 500;
 const MAX_CLOSED_TABS: usize = 40;
@@ -273,13 +274,14 @@ impl BrowserLibrary {
             existing.title = title.chars().take(240).collect();
             existing.folder = folder_name;
         } else {
-            self.bookmarks.push(Bookmark {
+            self.bookmarks.insert(0, Bookmark {
                 url: url.to_string(),
                 title: title.chars().take(240).collect(),
                 folder: folder_name,
                 created_at: now_seconds(),
             });
         }
+        self.bookmarks.truncate(MAX_BOOKMARKS);
         self.save();
         true
     }
