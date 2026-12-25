@@ -1594,7 +1594,7 @@ fn page_ipc_action_allowed(raw_page_url: &str, action: &str) -> bool {
     let is_home_page = raw_page_url == HOME_URL;
     let is_library_page = raw_page_url == "nova://library";
     match action {
-        "nova-cosmetic-resources" => is_web_page,
+        "search" | "search-suggestions" => is_internal_search_page,
         "search" | "search-suggestions" => is_internal_search_page,
         "home-ready" | "home-action" | "activate-tab" => is_home_page,
         "library-ready" | "library-action" => is_library_page,
@@ -2642,6 +2642,7 @@ fn make_page_view(
     let chrome_for_load = Rc::clone(chrome);
     let status_for_load = Rc::clone(status);
     let prefs_for_load = Rc::clone(prefs);
+    let shield_for_load = Rc::clone(shield);
     let library_for_load = Arc::clone(library);
     let permission_origin_for_navigation = Arc::clone(&page_origin);
     let page_origin_for_load = Arc::clone(&page_origin);
@@ -2895,6 +2896,9 @@ fn make_page_view(
                 }
             }
             if matches!(event, wry::PageLoadEvent::Finished) {
+                if let Some((view, page_url)) = page_view_and_url_for_id(&tabs_for_load, id) {
+                    apply_page_cosmetics(&view, &shield_for_load, &page_url);
+                }
                 let visit = {
                     let current = tabs_for_load.borrow();
                     current.iter().find(|tab| tab.id == id)
@@ -3154,17 +3158,6 @@ fn make_page_view(
                                         Err(std::sync::mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
                                     }
                                 });
-                            }
-                        }
-                    }
-                    "nova-cosmetic-resources" => {
-                        if let Some((view, url)) = page_view_and_url_for_id(&tabs_for_page_ipc, id) {
-                            let allowed = {
-                                let current = prefs_for_page_ipc.borrow();
-                                !current.adblock_enabled || is_url_allowlisted(&url, &current.adblock_allowlist)
-                            };
-                            if !allowed {
-                                apply_page_cosmetics(&view, &shield_for_page_ipc, &url);
                             }
                         }
                     }
