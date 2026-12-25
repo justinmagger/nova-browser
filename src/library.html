@@ -15,7 +15,7 @@ body{padding:34px clamp(18px,4vw,48px) 56px}.wrap{max-width:1120px;margin:0 auto
 .metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:17px}.metric{padding:14px 16px;border:1px solid var(--line);border-radius:14px;background:linear-gradient(145deg,#192d47,#112138)}.metric strong{display:block;font-size:21px}.metric span{display:block;margin-top:4px;color:var(--muted);font-size:10px;letter-spacing:.7px;text-transform:uppercase}
 .panel{border:1px solid var(--line);border-radius:17px;background:linear-gradient(145deg,#15263eF2,#101e31F5);box-shadow:0 14px 45px #0003;overflow:hidden}.panel-head{padding:17px 19px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px}.panel-head strong{font-size:13px}.panel-head span{font-size:10px;color:var(--muted)}
 .rows{padding:4px 18px}.item{display:flex;align-items:center;gap:14px;padding:14px 2px;border-bottom:1px solid #9bb9e41a}.item:last-child{border-bottom:0}.item-icon{width:34px;height:34px;flex:0 0 auto;border-radius:10px;background:#243b5a;display:grid;place-items:center;color:var(--mint);font-size:13px;font-weight:800}.item-main{min-width:0;flex:1}.item-title{display:block;color:#eff6ff;font-size:12px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.item-sub{display:block;color:#8298b6;font-size:10px;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.item-actions{display:flex;gap:6px;flex:0 0 auto}.item-actions .action{padding:7px 9px;font-size:10px}
-.progress-track{height:3px;overflow:hidden;border-radius:4px;background:#253b56;margin-top:8px;max-width:230px}.progress-indeterminate{height:100%;width:35%;border-radius:4px;background:linear-gradient(90deg,#8fe5d6,#9ab7ff);animation:nova-progress 1.15s ease-in-out infinite alternate}@keyframes nova-progress{from{transform:translateX(-20%)}to{transform:translateX(190%)}}.empty{padding:48px 18px;text-align:center;color:var(--muted);font-size:12px;line-height:1.7}.folder-form{display:flex;gap:8px;align-items:center;padding:13px 18px;border-bottom:1px solid var(--line)}.folder-form input{height:36px;flex:1;min-width:0;border:1px solid var(--line);border-radius:9px;background:#0d1a2b;color:var(--text);padding:0 11px}.hint{color:#758ba8;font-size:10px;padding:12px 18px;line-height:1.6}
+.progress-track{height:3px;overflow:hidden;border-radius:4px;background:#253b56;margin-top:8px;max-width:230px}.progress-indeterminate{height:100%;width:35%;border-radius:4px;background:linear-gradient(90deg,#8fe5d6,#9ab7ff);animation:nova-progress 1.15s ease-in-out infinite alternate}@keyframes nova-progress{from{transform:translateX(-20%)}to{transform:translateX(190%)}}.empty{padding:48px 18px;text-align:center;color:var(--muted);font-size:12px;line-height:1.7}.folder-form{display:flex;gap:8px;align-items:center;padding:13px 18px;border-bottom:1px solid var(--line)}.folder-form input,.folder-form select{height:36px;min-width:0;border:1px solid var(--line);border-radius:9px;background:#0d1a2b;color:var(--text);padding:0 11px}.folder-form input{flex:1}.hint{color:#758ba8;font-size:10px;padding:12px 18px;line-height:1.6}
 @media(max-width:760px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.heading{align-items:start;flex-direction:column}.item{align-items:flex-start;flex-wrap:wrap}.item-actions{width:100%;padding-left:48px}.top{align-items:flex-start;flex-direction:column}}
 </style>
 </head>
@@ -28,11 +28,12 @@ body{padding:34px clamp(18px,4vw,48px) 56px}.wrap{max-width:1120px;margin:0 auto
 </nav>
 <section class="metrics" id="metrics"></section>
 <div class="toolbar"><input id="filter" class="filter" placeholder="Filter this section…" autocomplete="off"><button id="clear-section" class="action danger" hidden>Clear section</button><button id="refresh" class="action">Refresh</button></div>
-<section class="panel"><div class="panel-head"><strong id="section-title">Bookmarks</strong><span id="section-count"></span></div><div id="folder-form" class="folder-form" hidden><input id="folder-name" placeholder="New folder name"><button id="add-folder" class="action primary">Create folder</button></div><div id="rows" class="rows"><div class="empty">Loading your library…</div></div><div class="hint" id="hint">Bookmarks, visits and browser records are stored in your local NOVA data directory.</div></section>
+<section class="panel"><div class="panel-head"><strong id="section-title">Bookmarks</strong><span id="section-count"></span></div><div id="folder-form" class="folder-form" hidden><select id="folder-filter" aria-label="Filter by folder"><option value="">All folders</option></select><input id="folder-name" placeholder="New folder name"><button id="add-folder" class="action primary">Create folder</button></div><div id="rows" class="rows"><div class="empty">Loading your library…</div></div><div class="hint" id="hint">Bookmarks, visits and browser records are stored in your local NOVA data directory.</div></section>
 </main>
 <script>
 let data={bookmarks:[],folders:[],history:[],search_history:[],downloads:[],closed_tabs:[],permissions:[]};
 let section="__START_SECTION__";
+let activeFolder="";
 const $=id=>document.getElementById(id);
 function send(action,value={}){if(window.ipc&&typeof window.ipc.postMessage==="function")window.ipc.postMessage(JSON.stringify({action:"library-action",value:JSON.stringify({action,section,...value})}));}
 function request(){if(window.ipc)window.ipc.postMessage(JSON.stringify({action:"library-ready",value:section}));}
@@ -44,7 +45,12 @@ function row(title,subtitle,icon,actions,progress=false){const item=document.cre
 function render(){showMetrics();const q=$("filter").value.trim().toLowerCase();$("section-title").textContent=({bookmarks:"Bookmarks",history:"Browsing history",downloads:"Downloads",closed:"Recently closed tabs",permissions:"Website permissions"})[section];const rows=$("rows");rows.replaceChildren();let items=[];
 $("folder-form").hidden=section!=="bookmarks";
 if(section==="bookmarks"){
- items=data.bookmarks.filter(x=>(x.title+" "+x.url+" "+x.folder).toLowerCase().includes(q));
+ const folderSelect=$("folder-filter");
+ folderSelect.replaceChildren(new Option("All folders",""));
+ (Array.isArray(data.folders)?data.folders:[]).forEach(name=>folderSelect.add(new Option(name,name)));
+ if(activeFolder && !(data.folders||[]).includes(activeFolder))activeFolder="";
+ folderSelect.value=activeFolder;
+ items=data.bookmarks.filter(x=>(!activeFolder||x.folder===activeFolder)&&(x.title+" "+x.url+" "+x.folder).toLowerCase().includes(q));
  for(const item of items){rows.append(row(item.title,item.url+" · "+item.folder,"★",[
  {label:"Open",cls:"primary",run:()=>send("open-url",{url:item.url})},
  {label:"Move",run:()=>{const folder=prompt("Move to folder",item.folder||"All bookmarks");if(folder)send("move-bookmark",{url:item.url,folder});}},
@@ -85,6 +91,7 @@ window.novaLibraryRender=function(payload,nextSection){if(payload&&typeof payloa
 window.novaLibraryRefresh=function(payload){if(payload&&typeof payload==="object"){data=payload;render();}};
 document.querySelectorAll(".tab").forEach(button=>button.addEventListener("click",()=>{section=button.dataset.section;request();}));
 $("filter").addEventListener("input",render);$("refresh").addEventListener("click",request);
+$("folder-filter").addEventListener("change",()=>{activeFolder=$("folder-filter").value;render();});
 $("clear-section").addEventListener("click",()=>{if(section==="history")send("clear-history");if(section==="downloads")send("clear-downloads");});
 const originalRender=window.novaLibraryRender;
 window.novaLibraryRender=function(payload,nextSection){originalRender(payload,nextSection);$("clear-section").hidden=!(section==="history"||section==="downloads");};
