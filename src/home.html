@@ -21,6 +21,11 @@ h1{text-align:center;font-size:clamp(48px,7vw,76px);letter-spacing:8px;margin:17
 .home-suggestions{display:none;position:relative;z-index:15;top:auto;left:auto;right:auto;max-width:700px;margin:-38px auto 28px;padding:6px;border:1px solid rgba(143,180,244,.25);border-radius:13px;background:#101e31;box-shadow:0 14px 35px #0007}
 .home-suggestions.open{display:block}.home-suggestion{display:block;width:100%;padding:10px 12px;border:0;border-radius:8px;background:transparent;color:#deebff;text-align:left;font:inherit;font-size:12px;cursor:pointer}.home-suggestion:hover{background:#294365}
 .dynamic-section{max-width:850px;margin:30px auto 0}.dynamic-section[hidden]{display:none}.dynamic-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.dynamic-card{min-height:94px;padding:15px;border:1px solid var(--line);border-radius:15px;background:linear-gradient(145deg,rgba(24,38,58,.92),rgba(17,28,44,.94));color:inherit;text-decoration:none;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden}.dynamic-card:hover{border-color:rgba(128,228,219,.4);background:linear-gradient(145deg,#20324c,#17283d)}.dynamic-card strong{font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dynamic-card small{font-size:10px;color:#8397b3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dynamic-card-wrap{position:relative;min-width:0}.dynamic-card-wrap .dynamic-card{height:100%}
+.dynamic-card-remove{position:absolute;top:7px;right:7px;width:22px;height:22px;border:1px solid rgba(255,255,255,.13);border-radius:7px;background:#0d192bd9;color:#cbd9ee;font-size:13px;cursor:pointer}
+.dynamic-card-remove:hover{background:#71394b;color:#fff}
+.section-action{border:1px solid rgba(142,228,216,.25);border-radius:9px;padding:7px 10px;background:#1a3048;color:#bceee6;font-size:10px;font-weight:750;cursor:pointer}
+.section-head{gap:10px}
 .section-head{display:flex;align-items:center;justify-content:space-between;margin:0 auto 14px;max-width:850px}
 .section-head h2{font-size:11px;letter-spacing:1.6px;text-transform:uppercase;color:#92a7c3;margin:0;font-weight:700}
 .section-head span{font-size:10px;color:#617893}
@@ -48,6 +53,14 @@ h1{text-align:center;font-size:clamp(48px,7vw,76px);letter-spacing:8px;margin:17
     <button type="submit" data-i18n="home.search_button">Search ↗</button>
   </form>
   <div id="home-search-suggestions" class="home-suggestions"></div>
+  <section class="dynamic-section" id="home-shortcuts-section">
+    <div class="section-head"><h2>Your quick access</h2><button class="section-action" id="add-home-shortcut">＋ Add tile</button></div>
+    <div class="dynamic-grid" id="home-shortcuts-grid"></div>
+  </section>
+  <section class="dynamic-section" id="home-frequent-section" hidden>
+    <div class="section-head"><h2>Most visited</h2><span>Based on your local visits</span></div>
+    <div class="dynamic-grid" id="home-frequent-grid"></div>
+  </section>
   <section class="dynamic-section" id="home-bookmarks-section" hidden>
     <div class="section-head"><h2>Your saved bookmarks</h2><span>From your local library</span></div>
     <div class="dynamic-grid" id="home-bookmarks-grid"></div>
@@ -105,24 +118,45 @@ window.novaHomeSuggestions = function(items, query) {
   });
   homeSuggestions.classList.toggle('open',homeSuggestions.childElementCount>0);
 };
-function appendHomeCard(container, title, subtitle, url) {
+function appendHomeCard(container, title, subtitle, url, onRemove) {
+  const wrap=document.createElement('div');wrap.className='dynamic-card-wrap';
   const link=document.createElement('a');link.className='dynamic-card';link.href=url;
   const strong=document.createElement('strong');strong.textContent=title||url;
   const small=document.createElement('small');small.textContent=subtitle||url;
-  link.append(strong,small);container.append(link);
+  link.append(strong,small);wrap.append(link);
+  if(onRemove){const remove=document.createElement('button');remove.type='button';remove.className='dynamic-card-remove';remove.textContent='×';remove.title='Remove shortcut';remove.setAttribute('aria-label','Remove shortcut');remove.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();onRemove();});wrap.append(remove);}
+  container.append(wrap);
 }
+function sendHomeAction(action,value){
+  if(window.ipc&&typeof window.ipc.postMessage==='function')
+    window.ipc.postMessage(JSON.stringify({action:'home-action',value:JSON.stringify({action,...value})}));
+}
+document.getElementById('add-home-shortcut').addEventListener('click',()=>{
+  const url=prompt('Website URL (https://…)');
+  if(!url)return;
+  const title=prompt('Tile name',url.replace(/^https?:\/\//,'').split('/')[0]);
+  if(!title)return;
+  sendHomeAction('add-shortcut',{title,url});
+});
 window.novaHomeData = function(payload) {
   if(!payload||typeof payload!=='object')return;
   const bookmarks=Array.isArray(payload.bookmarks)?payload.bookmarks:[];
   const recent=Array.isArray(payload.recent)?payload.recent:[];
+  const frequent=Array.isArray(payload.frequent)?payload.frequent:[];
+  const shortcuts=Array.isArray(payload.shortcuts)?payload.shortcuts:[];
   const bookmarkSection=document.getElementById('home-bookmarks-section');
   const recentSection=document.getElementById('home-recent-section');
+  const frequentSection=document.getElementById('home-frequent-section');
   const bookmarkGrid=document.getElementById('home-bookmarks-grid');
   const recentGrid=document.getElementById('home-recent-grid');
-  bookmarkGrid.replaceChildren();recentGrid.replaceChildren();
+  const frequentGrid=document.getElementById('home-frequent-grid');
+  const shortcutGrid=document.getElementById('home-shortcuts-grid');
+  bookmarkGrid.replaceChildren();recentGrid.replaceChildren();frequentGrid.replaceChildren();shortcutGrid.replaceChildren();
+  shortcuts.forEach(item=>appendHomeCard(shortcutGrid,String(item.title||item.url),String(item.url),String(item.url),()=>sendHomeAction('remove-shortcut',{url:item.url})));
   bookmarks.forEach(item=>appendHomeCard(bookmarkGrid,String(item.title||item.url),String(item.folder||'Bookmark'),String(item.url)));
   recent.forEach(item=>appendHomeCard(recentGrid,String(item.title||item.url),String(item.url),String(item.url)));
-  bookmarkSection.hidden=bookmarks.length===0;recentSection.hidden=recent.length===0;
+  frequent.forEach(item=>appendHomeCard(frequentGrid,String(item.title||item.url),String(item.visit_count||1)+' visits · '+String(item.url),String(item.url)));
+  bookmarkSection.hidden=bookmarks.length===0;recentSection.hidden=recent.length===0;frequentSection.hidden=frequent.length===0;
 };
 if(window.ipc&&typeof window.ipc.postMessage==='function')
   window.ipc.postMessage(JSON.stringify({action:'home-ready',value:''}));
