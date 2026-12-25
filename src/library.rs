@@ -79,6 +79,7 @@ pub struct DownloadEntry {
     pub status: String,
     pub started_at: u64,
     pub finished_at: u64,
+    pub size_bytes: u64,
 }
 
 impl Default for DownloadEntry {
@@ -89,6 +90,7 @@ impl Default for DownloadEntry {
             status: "downloading".to_string(),
             started_at: now_seconds(),
             finished_at: 0,
+            size_bytes: 0,
         }
     }
 }
@@ -385,6 +387,7 @@ impl BrowserLibrary {
                 status: "downloading".to_string(),
                 started_at: now_seconds(),
                 finished_at: 0,
+                size_bytes: 0,
             },
         );
         self.downloads.truncate(MAX_DOWNLOADS);
@@ -393,6 +396,11 @@ impl BrowserLibrary {
 
     pub fn record_download_finished(&mut self, url: &str, path: Option<&str>, success: bool) {
         let path = path.unwrap_or_default();
+        let size_bytes = if path.is_empty() {
+            0
+        } else {
+            fs::metadata(path).map(|metadata| metadata.len()).unwrap_or(0)
+        };
         if let Some(entry) = self
             .downloads
             .iter_mut()
@@ -400,6 +408,7 @@ impl BrowserLibrary {
         {
             entry.status = if success { "complete" } else { "failed" }.to_string();
             entry.finished_at = now_seconds();
+            entry.size_bytes = size_bytes;
         } else {
             self.downloads.insert(
                 0,
@@ -409,6 +418,7 @@ impl BrowserLibrary {
                     status: if success { "complete" } else { "failed" }.to_string(),
                     started_at: now_seconds(),
                     finished_at: now_seconds(),
+                    size_bytes,
                 },
             );
         }
