@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - "hardening/**"
+      - "performance/**"
   pull_request:
     branches:
       - main
