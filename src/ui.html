@@ -143,7 +143,9 @@ window.novaApplyLocale = function(language){const valid=NOVA_TRANSLATIONS[langua
 const address = document.getElementById('address');
 const tabsElement = document.getElementById('tabs');
 let addressDraftActive = false;
+let addressNavigationPending = false;
 let lastHostAddress = 'nova://start';
+let pendingHostAddress = null;
 function send(action, value = '') {
   if (window.ipc && typeof window.ipc.postMessage === 'function') {
     window.ipc.postMessage(JSON.stringify({ action, value }));
@@ -155,6 +157,8 @@ function navigate(value) {
   if (!trimmed) return;
   addressSuggestionsEnabled = false;
   addressDraftActive = false;
+  addressNavigationPending = true;
+  pendingHostAddress = null;
   suggestionBox.classList.remove('open');
   address.value = trimmed;
   address.blur();
@@ -165,6 +169,8 @@ const suggestionBox = document.getElementById('address-suggestions');
 let suggestionTimer = 0;
 address.addEventListener('input', () => {
   addressDraftActive = true;
+  addressNavigationPending = false;
+  pendingHostAddress = null;
   addressSuggestionsEnabled = true;
   clearTimeout(suggestionTimer);
   const query = address.value.trim();
@@ -176,22 +182,43 @@ address.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
     event.preventDefault();
     addressDraftActive = false;
+    addressNavigationPending = false;
     addressSuggestionsEnabled = false;
+    if (pendingHostAddress !== null) {
+      lastHostAddress = pendingHostAddress;
+      pendingHostAddress = null;
+    }
     suggestionBox.classList.remove('open');
     address.value = lastHostAddress === 'nova://start' ? '' : lastHostAddress;
     address.blur();
   }
 });
-address.addEventListener('focus', () => { addressDraftActive = true; address.select(); });
+address.addEventListener('focus', () => {
+  addressDraftActive = true;
+  addressNavigationPending = false;
+  address.select();
+});
+address.addEventListener('blur', () => {
+  if (addressNavigationPending) return;
+  addressDraftActive = false;
+  if (pendingHostAddress !== null) {
+    lastHostAddress = pendingHostAddress;
+    pendingHostAddress = null;
+    address.value = lastHostAddress === 'nova://start' ? '' : lastHostAddress;
+  }
+});
 document.addEventListener('pointerdown', (event) => {
   const target = event.target;
   if (target instanceof Node && !address.contains(target) && !suggestionBox.contains(target)) {
     addressDraftActive = false;
+    addressNavigationPending = false;
     addressSuggestionsEnabled = false;
-    suggestionBox.classList.remove('open');
-    if (document.activeElement !== address) {
-      address.value = lastHostAddress === 'nova://start' ? '' : lastHostAddress;
+    if (pendingHostAddress !== null) {
+      lastHostAddress = pendingHostAddress;
+      pendingHostAddress = null;
     }
+    suggestionBox.classList.remove('open');
+    address.value = lastHostAddress === 'nova://start' ? '' : lastHostAddress;
   }
 });
 window.novaSuggestions = function(items, query) {
@@ -261,13 +288,24 @@ window.novaStatus = function(value) {
 window.novaSync = function(state) {
   if (!state || typeof state !== 'object') return;
   const current = String(state.address || '');
-  // The host may sync while GTK/WebKit briefly changes DOM focus. Track an
-  // explicit edit session instead of relying only on document.activeElement.
-  if (current !== lastHostAddress) {
+  const editingAddress = addressDraftActive || document.activeElement === address;
+
+  if (addressNavigationPending) {
+    // Do not replace the submitted text with the old URL while navigation is
+    // still starting. Accept the new URL once the host reports it.
+    if (current !== lastHostAddress) {
+      lastHostAddress = current;
+      pendingHostAddress = null;
+      addressNavigationPending = false;
+      address.value = current === 'nova://start' ? '' : current;
+    }
+  } else if (editingAddress) {
+    // A tab URL can change while the user is typing (for example during a
+    // restore or redirect). Remember it, but never overwrite the live draft.
+    pendingHostAddress = current === lastHostAddress ? null : current;
+  } else {
     lastHostAddress = current;
-    addressDraftActive = false;
-  }
-  if (!addressDraftActive && document.activeElement !== address) {
+    pendingHostAddress = null;
     address.value = current === 'nova://start' ? '' : current;
   }
   const status = document.getElementById('status');
