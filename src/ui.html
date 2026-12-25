@@ -166,7 +166,8 @@ address.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') { suggestionBox.classList.remove('open'); address.blur(); }
 });
 address.addEventListener('focus', () => address.select());
-window.novaSuggestions = function(items) {
+window.novaSuggestions = function(items, query) {
+  if (address.value.trim() !== String(query || '')) return;
   suggestionBox.replaceChildren();
   (Array.isArray(items) ? items : []).slice(0, 8).forEach(item => {
     const button = document.createElement('button');
