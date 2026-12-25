@@ -40,6 +40,9 @@ button { color: inherit; border: 0; cursor: pointer; }
 .tab { max-width:220px; min-width:112px; height:34px; padding:0 10px 0 11px; display:flex; align-items:center; gap:8px; border-radius:10px 10px 0 0; background:rgba(255,255,255,.035); color:#aabbd4; font-size:11px; border:1px solid transparent; border-bottom:0; transition:background .16s,color .16s; }
 .tab:hover { color:#e7f0ff; background:rgba(126,166,232,.10); }
 .tab.active { color:#f2f7ff; background:linear-gradient(180deg,#223958,#1b2d47); border-color:rgba(143,180,244,.22); box-shadow:0 -1px 0 rgba(150,185,235,.10) inset, 0 3px 12px rgba(0,0,0,.12); }
+.tab.pinned { min-width:42px; max-width:54px; padding:0 8px; }
+.tab.pinned .tab-title { display:none; }
+.tab[data-group]:not([data-group=""]) { box-shadow:inset 0 2px 0 rgba(142,228,216,.7); }
 .tab .favicon { width:15px; height:15px; border-radius:5px; flex:0 0 auto; display:grid; place-items:center; color:#14283f; font-size:9px; font-weight:850; background:linear-gradient(145deg,#b8d7ff,#7ea8ff); }
 .tab .tab-title { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; flex:1; text-align:left; }
 .tab .close { flex:0 0 auto; opacity:.5; width:17px; height:17px; border-radius:5px; background:transparent; color:inherit; font-size:14px; line-height:15px; }
@@ -52,11 +55,15 @@ button { color: inherit; border: 0; cursor: pointer; }
 .window-actions { display:flex; gap:3px; flex:0 0 auto; }
 .nav-row { height:57px; display:flex; align-items:center; gap:8px; padding:0 17px; background:rgba(9,17,29,.10); }
 .nav-controls { display:flex; align-items:center; gap:3px; flex:0 0 auto; }
-.address-shell { min-width:150px; height:39px; flex:1; display:flex; align-items:center; gap:10px; padding:0 13px; border-radius:13px; background:linear-gradient(180deg,#0b1728,#0d192b); border:1px solid rgba(139,174,230,.16); box-shadow:0 2px 9px rgba(0,0,0,.16) inset, 0 1px 0 rgba(255,255,255,.025); transition:border-color .15s,background .15s,box-shadow .15s; }
+.address-shell { position:relative; min-width:150px; height:39px; flex:1; display:flex; align-items:center; gap:10px; padding:0 13px; border-radius:13px; background:linear-gradient(180deg,#0b1728,#0d192b); border:1px solid rgba(139,174,230,.16); box-shadow:0 2px 9px rgba(0,0,0,.16) inset, 0 1px 0 rgba(255,255,255,.025); transition:border-color .15s,background .15s,box-shadow .15s; }
 .address-shell:focus-within { border-color:rgba(126,169,247,.72); background:#0d1b30; box-shadow:0 0 0 3px rgba(105,153,242,.12),0 2px 9px rgba(0,0,0,.15) inset; }
 .secure-dot { width:8px; height:8px; border-radius:50%; background:#82aaff; box-shadow:0 0 10px rgba(108,158,246,.48); flex:0 0 auto; }
 .address-input { flex:1; min-width:0; outline:0; border:0; background:transparent; color:#e7f0ff; font-size:12px; letter-spacing:.1px; user-select:text; }
 .address-input::placeholder { color:#7186a4; }
+.address-suggestions { display:none; position:absolute; z-index:80; left:0; right:0; top:calc(100% + 7px); padding:5px; border-radius:12px; border:1px solid rgba(143,180,244,.24); background:#101e31; box-shadow:0 13px 35px rgba(0,0,0,.40); max-height:110px; overflow:auto; }
+.address-suggestions.open { display:block; }
+.address-suggestion { width:100%; display:flex; align-items:center; gap:9px; text-align:left; padding:8px 10px; border-radius:8px; background:transparent; color:#dce9ff; font-size:11px; }
+.address-suggestion:hover { background:#294365; }
 .address-hint { color:#7c94b6; font-size:10px; border:1px solid rgba(140,167,210,.17); border-radius:5px; padding:2px 5px; white-space:nowrap; }
 .action-group { display:flex; gap:3px; align-items:center; }
 .action-separator { height:22px; width:1px; margin:0 4px; background:var(--line); }
@@ -103,8 +110,14 @@ body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::aft
       <span class="secure-dot" title="WebKit web view · connection state is not verified" data-i18n-title="chrome.webview_status"></span>
       <input id="address" class="address-input" autofocus autocomplete="off" spellcheck="false" placeholder="Search or enter an address…" aria-label="Address or search term" data-i18n-placeholder="chrome.address_placeholder" data-i18n-aria-label="chrome.address_label">
       <span class="address-hint">↵</span>
+      <div id="address-suggestions" class="address-suggestions" role="listbox"></div>
     </div>
     <div class="action-group">
+      <button class="icon-button" title="Save or remove bookmark (Ctrl+D)" aria-label="Bookmark this page" onclick="send('bookmark-current')"><svg viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg></button>
+      <button class="icon-button" title="Bookmarks" aria-label="Bookmarks" onclick="send('open-library','bookmarks')"><svg viewBox="0 0 24 24"><path d="M6 4.5A1.5 1.5 0 0 1 7.5 3h9A1.5 1.5 0 0 1 18 4.5V21l-6-3.5L6 21z"/></svg></button>
+      <button class="icon-button" title="History (Ctrl+H)" aria-label="History" onclick="send('open-library','history')"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 2.6-6.4L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></button>
+      <button class="icon-button" title="Downloads (Ctrl+J)" aria-label="Downloads" onclick="send('open-library','downloads')"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/></svg></button>
+      <button class="icon-button" id="shield-button" title="Pause NOVA Shield on this site" aria-label="Toggle site protection" onclick="send('toggle-site-shield')"><svg viewBox="0 0 24 24"><path d="M12 3 20 6v5c0 5-3.4 8.5-8 10-4.6-1.5-8-5-8-10V6z"/><path d="m9 12 2 2 4-4"/></svg></button>
       <button class="icon-button" title="Home" data-i18n-title="chrome.home" onclick="send('home')"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></svg></button>
       <button class="icon-button" title="Clear website data" data-i18n-title="chrome.clear_data" onclick="send('clear-data')"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 14h10l1-14M9 7V4h6v3"/></svg></button>
       <button class="icon-button" title="Open developer tools" data-i18n-title="chrome.devtools" onclick="send('devtools')"><svg viewBox="0 0 24 24"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/></svg></button>
@@ -112,11 +125,13 @@ body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::aft
   </div>
   <div class="bookmark-row">
     <span class="bookmark-label" data-i18n="chrome.shortcuts">Shortcuts</span>
-    <button class="bookmark" onclick="navigate('https://www.youtube.com')"><span class="mini">▶</span>YouTube</button>
-    <button class="bookmark" onclick="navigate('https://www.wikipedia.org')"><span class="mini">W</span>Wikipedia</button>
-    <button class="bookmark" onclick="navigate('https://github.com')"><span class="mini">G</span>GitHub</button>
-    <button class="bookmark" onclick="navigate('https://www.reddit.com')"><span class="mini">R</span>Reddit</button>
-    <button class="bookmark" onclick="navigate('https://www.twitch.tv')"><span class="mini">T</span>Twitch</button>
+    <div id="quick-bookmarks" style="display:flex;align-items:center;gap:3px;min-width:0;overflow:hidden">
+      <button class="bookmark" onclick="navigate('https://www.youtube.com')"><span class="mini">▶</span>YouTube</button>
+      <button class="bookmark" onclick="navigate('https://www.wikipedia.org')"><span class="mini">W</span>Wikipedia</button>
+      <button class="bookmark" onclick="navigate('https://github.com')"><span class="mini">G</span>GitHub</button>
+      <button class="bookmark" onclick="navigate('https://www.reddit.com')"><span class="mini">R</span>Reddit</button>
+      <button class="bookmark" onclick="navigate('https://www.twitch.tv')"><span class="mini">T</span>Twitch</button>
+    </div>
     <span class="bookmark-spacer"></span>
     <span class="engine-label"><span class="status-dot"></span>NOVA SEARCH · <span id="status" data-i18n="chrome.ready">Ready</span></span>
   </div>
@@ -137,11 +152,56 @@ function navigate(value) {
   address.value = trimmed;
   send('navigate', trimmed);
 }
+const suggestionBox = document.getElementById('address-suggestions');
+let suggestionTimer = 0;
+address.addEventListener('input', () => {
+  clearTimeout(suggestionTimer);
+  const query = address.value.trim();
+  if (!query) { suggestionBox.classList.remove('open'); return; }
+  suggestionTimer = setTimeout(() => send('search-suggestions', query), 280);
+});
 address.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter') { event.preventDefault(); navigate(address.value); }
-  if (event.key === 'Escape') { address.blur(); }
+  if (event.key === 'Enter') { event.preventDefault(); suggestionBox.classList.remove('open'); navigate(address.value); }
+  if (event.key === 'Escape') { suggestionBox.classList.remove('open'); address.blur(); }
 });
 address.addEventListener('focus', () => address.select());
+window.novaSuggestions = function(items) {
+  suggestionBox.replaceChildren();
+  (Array.isArray(items) ? items : []).slice(0, 8).forEach(item => {
+    const button = document.createElement('button');
+    button.className = 'address-suggestion';
+    button.type = 'button';
+    button.textContent = String(item);
+    button.addEventListener('mousedown', event => event.preventDefault());
+    button.addEventListener('click', () => { address.value = String(item); suggestionBox.classList.remove('open'); navigate(item); });
+    suggestionBox.append(button);
+  });
+  suggestionBox.classList.toggle('open', suggestionBox.childElementCount > 0);
+};
+window.novaLibrarySync = function(bookmarks) {
+  const host = document.getElementById('quick-bookmarks');
+  if (!host) return;
+  const items = Array.isArray(bookmarks) ? bookmarks.slice(0, 6) : [];
+  if (!items.length) return;
+  host.replaceChildren();
+  items.forEach(item => {
+    const button = document.createElement('button');
+    button.className = 'bookmark';
+    button.title = String(item.url || '');
+    button.addEventListener('click', () => navigate(item.url));
+    const mini = document.createElement('span'); mini.className = 'mini'; mini.textContent = String((item.title || 'N').trim().charAt(0)).toUpperCase();
+    const label = document.createElement('span'); label.textContent = String(item.title || item.url || 'Bookmark');
+    button.append(mini, label); host.append(button);
+  });
+};
+window.novaShieldSiteState = function(state) {
+  const button = document.getElementById('shield-button');
+  if (!button) return;
+  const paused = !!(state && state.paused);
+  button.title = paused ? 'Resume NOVA Shield on ' + (state.host || 'this site') : 'Pause NOVA Shield on ' + ((state && state.host) || 'this site');
+  button.style.color = paused ? '#ffca95' : '#8ee4dc';
+  button.style.background = paused ? 'rgba(255,175,112,.12)' : 'transparent';
+};
 window.novaApplyPreferences = function(prefs) {
   if (!prefs || typeof prefs !== 'object') return;
   document.body.classList.toggle('compact-tabs', !!prefs.compactTabs);
@@ -180,9 +240,22 @@ window.novaSync = function(state) {
       close.addEventListener('click', event => { event.stopPropagation(); send('activate-tab', tabId); send('close-tab'); });
       button.append(favicon, title, close);
       button.addEventListener('click', () => send('activate-tab', tabId));
+      button.addEventListener('contextmenu', event => {
+        event.preventDefault();
+        const choice = prompt('Tab actions: pin / group / duplicate / close-others', tab.pinned ? 'unpin' : 'pin');
+        if (!choice) return;
+        const action = choice.trim().toLowerCase();
+        if (action === 'pin' || action === 'unpin') send('toggle-pin', tabId);
+        else if (action === 'group') {
+          const group = prompt('Group name', tab.group || '');
+          if (group !== null) send('set-tab-group', JSON.stringify({id: Number(tabId), group}));
+        } else if (action === 'duplicate') send('duplicate-tab', tabId);
+        else if (action === 'close-others') send('close-other-tabs', tabId);
+      });
     }
-    button.className = 'tab' + (tab.active ? ' active' : '');
-    button.title = label;
+    button.className = 'tab' + (tab.active ? ' active' : '') + (tab.pinned ? ' pinned' : '');
+    button.dataset.group = String(tab.group || '');
+    button.title = label + (tab.group ? ' · ' + tab.group : '') + (tab.pinned ? ' · Pinned' : '');
     const title = button.querySelector('.tab-title');
     if (title && title.textContent !== label) title.textContent = label;
     const close = button.querySelector('.close');
@@ -198,6 +271,10 @@ window.addEventListener('keydown', (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 't') { event.preventDefault(); send('new-tab'); }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'w') { event.preventDefault(); send('close-tab'); }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'r') { event.preventDefault(); send('reload'); }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') { event.preventDefault(); send('bookmark-current'); }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'h') { event.preventDefault(); send('open-library', 'history'); }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'j') { event.preventDefault(); send('open-library', 'downloads'); }
+  if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 't') { event.preventDefault(); send('reopen-closed'); }
   if ((event.ctrlKey || event.metaKey) && event.key === ',') { event.preventDefault(); send('open-settings'); }
   if (event.key === 'F11') { event.preventDefault(); send('toggle-fullscreen'); }
 });
