@@ -1822,14 +1822,15 @@ fn persist_session(tabs: &SharedTabs, active: &SharedActive, library: &SharedLib
         let snapshots = current
             .iter()
             .map(|tab| {
-                let url = if tab.url == HOME_URL || !is_http_url(&tab.url) {
-                    HOME_URL.to_string()
-                } else {
+                let is_web_page = is_http_url(&tab.url);
+                let url = if is_web_page {
                     tab.url.clone()
+                } else {
+                    HOME_URL.to_string()
                 };
                 SessionTab {
                     url,
-                    title: tab.title.clone(),
+                    title: if is_web_page { tab.title.clone() } else { "New tab".to_string() },
                     pinned: tab.pinned,
                     group: tab.group.clone(),
                 }
