@@ -16,6 +16,8 @@ use std::{
     pin::Pin,
     ptr::NonNull,
     rc::Rc,
+    process::Command,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tao::{
@@ -34,9 +36,13 @@ use webkit2gtk::{
     },
 };
 use wry::{
-    Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix,
+    PermissionKind, PermissionResponse, Rect, WebContext, WebView, WebViewBuilder,
+    WebViewBuilderExtUnix, WebViewExtUnix,
     dpi::{LogicalPosition, LogicalSize},
 };
+
+mod library;
+use library::{BrowserLibrary, ClosedTab, SessionTab, is_http_url};
 
 const CHROME_HEIGHT: u32 = 136;
 const HOME_URL: &str = "nova://start";
@@ -54,6 +60,7 @@ type SharedActive = Rc<Cell<u64>>;
 type SharedPrefs = Rc<RefCell<BrowserPrefs>>;
 type SharedWebContext = Rc<RefCell<WebContext>>;
 type SharedShield = Rc<RefCell<ShieldRuntime>>;
+type SharedLibrary = Arc<Mutex<BrowserLibrary>>;
 
 // webkit2gtk-rs 3.1.0 does not generate Rust wrappers for
 // WebKitUserContentFilter(Store), and omits UserContentManager::add_filter.
@@ -1784,7 +1791,178 @@ struct BrowserTab {
     id: u64,
     title: String,
     url: String,
+    pinned: bool,
+    group: String,
     view: Rc<WebView>,
+}
+
+fn persist_session(tabs: &SharedTabs, active: &SharedActive, library: &SharedLibrary) {
+    let (snapshots, active_index) = {
+        let current = tabs.borrow();
+        let snapshots = current
+            .iter()
+            .map(|tab| {
+                let url = if tab.url == HOME_URL || !is_http_url(&tab.url) {
+                    HOME_URL.to_string()
+                } else {
+                    tab.url.clone()
+                };
+                SessionTab {
+                    url,
+                    title: tab.title.clone(),
+                    pinned: tab.pinned,
+                    group: tab.group.clone(),
+                }
+            })
+            .collect::<Vec<_>>();
+        let active_index = current.iter().position(|tab| tab.id == active.get()).unwrap_or(0);
+        (snapshots, active_index)
+    };
+    if let Ok(mut data) = library.lock() {
+        data.save_session(snapshots, active_index);
+    }
+}
+
+fn search_suggestions(query: &str, library: &SharedLibrary) -> Vec<String> {
+    let query = query.trim();
+    if query.is_empty() || query.len() > 120 {
+        return Vec::new();
+    }
+    let mut suggestions = library
+        .lock()
+        .map(|data| data.suggestions(query))
+        .unwrap_or_default();
+
+    // SearXNG's optional autocomplete endpoint augments the local history.
+    // It is local-only; NOVA never forwards suggestions to a third-party engine.
+    let base = std::env::var("NOVA_SEARCH_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:8080".to_string());
+    let endpoint = format!("{}/autocompleter", base.trim_end_matches('/'));
+    let remote = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_millis(650))
+        .user_agent("NOVA Browser/0.5.0")
+        .build()
+        .ok()
+        .and_then(|client| client.get(endpoint).query(&[("q", query)]).send().ok())
+        .filter(|response| response.status().is_success())
+        .and_then(|response| response.json::<Value>().ok())
+        .and_then(|value| value.as_array().cloned())
+        .unwrap_or_default();
+
+    for item in remote {
+        let value = item.as_str().or_else(|| item.get("value").and_then(Value::as_str));
+        if let Some(value) = value {
+            let value = value.trim();
+            if !value.is_empty() && value.len() <= 160 && !suggestions.iter().any(|entry| entry == value) {
+                suggestions.push(value.to_string());
+            }
+        }
+        if suggestions.len() >= 8 { break; }
+    }
+    suggestions.truncate(8);
+    suggestions
+}
+
+fn send_library_to_chrome(chrome: &SharedChrome, library: &SharedLibrary, section: &str) {
+    let payload = library.lock().map(|data| data.ui_payload()).unwrap_or(Value::Null);
+    let Ok(payload) = serde_json::to_string(&payload) else { return };
+    let Ok(section) = serde_json::to_string(section) else { return };
+    let chrome_view = { chrome.borrow().clone() };
+    if let Some(view) = chrome_view {
+        let script = format!("window.novaLibraryRender && window.novaLibraryRender({payload}, {section});");
+        if let Err(err) = view.evaluate_script(&script) {
+            warn!("NOVA library view could not be updated: {err}");
+        }
+    }
+}
+
+fn sync_bookmark_bar(chrome: &SharedChrome, library: &SharedLibrary) {
+    let bookmarks = library
+        .lock()
+        .map(|data| serde_json::to_value(&data.bookmarks).unwrap_or(Value::Null))
+        .unwrap_or(Value::Null);
+    let Ok(payload) = serde_json::to_string(&bookmarks) else { return };
+    let chrome_view = { chrome.borrow().clone() };
+    if let Some(view) = chrome_view {
+        let script = format!("window.novaLibrarySync && window.novaLibrarySync({payload});");
+        let _ = view.evaluate_script(&script);
+    }
+}
+
+fn sync_shield_site_button(
+    chrome: &SharedChrome,
+    tabs: &SharedTabs,
+    active: &SharedActive,
+    prefs: &SharedPrefs,
+) {
+    let current_url = {
+        let current = tabs.borrow();
+        current.iter().find(|tab| tab.id == active.get()).map(|tab| tab.url.clone())
+    }.unwrap_or_default();
+    let host = Url::parse(&current_url).ok().and_then(|url| url.host_str().map(str::to_string)).unwrap_or_default();
+    let allowlist = prefs.borrow().adblock_allowlist.clone();
+    let paused = !host.is_empty() && is_url_allowlisted(&current_url, &allowlist);
+    let payload = json!({"host": host, "paused": paused});
+    if let Ok(payload) = serde_json::to_string(&payload) {
+        let chrome_view = { chrome.borrow().clone() };
+        if let Some(view) = chrome_view {
+            let script = format!("window.novaShieldSiteState && window.novaShieldSiteState({payload});");
+            let _ = view.evaluate_script(&script);
+        }
+    }
+}
+
+fn toggle_site_shield(
+    tabs: &SharedTabs,
+    active: &SharedActive,
+    prefs: &SharedPrefs,
+    shield: &SharedShield,
+    chrome: &SharedChrome,
+    status: &SharedStatus,
+) {
+    let current_url = {
+        let current = tabs.borrow();
+        current.iter().find(|tab| tab.id == active.get()).map(|tab| tab.url.clone())
+    }.unwrap_or_default();
+    let Some(host) = Url::parse(&current_url).ok().and_then(|url| url.host_str().map(str::to_string)) else {
+        return;
+    };
+    let mut domains = prefs.borrow().adblock_allowlist.lines()
+        .map(str::trim).filter(|line| !line.is_empty()).map(str::to_string).collect::<Vec<_>>();
+    let paused = domains.iter().any(|domain| domain.eq_ignore_ascii_case(&host));
+    if paused {
+        domains.retain(|domain| !domain.eq_ignore_ascii_case(&host));
+    } else {
+        domains.push(host.clone());
+    }
+    let snapshot = update_adblock_allowlist(prefs, &domains.join("\n"));
+    if let Err(err) = rebuild_native_filter(&snapshot, shield) {
+        warn!("NOVA Shield could not rebuild after a site exception change: {err}");
+    }
+    refresh_adblock_filter(snapshot.clone(), tabs, shield);
+    let message = if paused {
+        format!("NOVA Shield resumed on {host}")
+    } else {
+        format!("NOVA Shield paused on {host}")
+    };
+    set_status(message, chrome, tabs, active, status);
+    sync_shield_site_button(chrome, tabs, active, prefs);
+}
+
+fn open_download_path(path: &str, reveal: bool) {
+    let selected = PathBuf::from(path);
+    let target = if reveal {
+        selected.parent().map(Path::to_path_buf).unwrap_or(selected)
+    } else {
+        selected
+    };
+    if !target.exists() {
+        warn!("NOVA download file does not exist: {}", target.display());
+        return;
+    }
+    if let Err(err) = Command::new("xdg-open").arg(target).spawn() {
+        warn!("Could not open download location: {err}");
+    }
 }
 
 fn rect(x: u32, y: u32, width: u32, height: u32) -> Rect {
