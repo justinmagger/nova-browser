@@ -3040,7 +3040,7 @@ fn make_page_view(
                                                     .unwrap_or(false)
                                             };
                                             if still_same_page {
-                                                let merged = merge_search_suggestions(suggestions, remote);
+                                                let merged = merge_search_suggestions(suggestions.clone(), remote);
                                                 if let (Ok(encoded), Ok(query_json)) = (
                                                     serde_json::to_string(&merged),
                                                     serde_json::to_string(&query_for_remote),
@@ -3773,7 +3773,7 @@ fn main() -> wry::Result<()> {
                             glib::timeout_add_local(Duration::from_millis(40), move || {
                                 match receiver.try_recv() {
                                     Ok(remote) => {
-                                        let merged = merge_search_suggestions(suggestions, remote);
+                                        let merged = merge_search_suggestions(suggestions.clone(), remote);
                                         if let (Ok(encoded), Ok(query_json)) = (
                                             serde_json::to_string(&merged),
                                             serde_json::to_string(&query),
