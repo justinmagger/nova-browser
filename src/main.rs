@@ -3031,6 +3031,65 @@ fn make_page_view(
     Ok(view)
 }
 
+fn create_tab(
+    id: u64,
+    title: String,
+    url: String,
+    pinned: bool,
+    group: String,
+    web_context: &SharedWebContext,
+    fixed: &gtk::Fixed,
+    size: &SharedSize,
+    tabs: &SharedTabs,
+    active: &SharedActive,
+    chrome: &SharedChrome,
+    status: &SharedStatus,
+    prefs: &SharedPrefs,
+    window: &Rc<tao::window::Window>,
+    fullscreen: &Rc<Cell<bool>>,
+    video_fullscreen: &Rc<Cell<bool>>,
+    restore_fullscreen: &Rc<Cell<bool>>,
+    shield: &SharedShield,
+    library: &SharedLibrary,
+) -> wry::Result<()> {
+    let current_size = size.get();
+    let view = {
+        let mut context = web_context.borrow_mut();
+        make_page_view(
+            id, &mut *context, fixed, current_size, tabs, active, chrome, status,
+            prefs, window, fullscreen, video_fullscreen, restore_fullscreen,
+            size, shield, library,
+        )?
+    };
+    let snapshot = prefs.borrow().clone();
+    apply_adblock_to_new_view(&view, &snapshot, shield);
+
+    let existing_views = {
+        let current = tabs.borrow();
+        current.iter().map(|tab| Rc::clone(&tab.view)).collect::<Vec<_>>()
+    };
+    for existing in existing_views {
+        let _ = existing.set_visible(false);
+    }
+
+    tabs.borrow_mut().push(BrowserTab {
+        id,
+        title,
+        url: url.clone(),
+        pinned,
+        group,
+        view: Rc::clone(&view),
+    });
+    active.set(id);
+    if is_http_url(&url) {
+        view.load_url(&url)?;
+    }
+    update_visibility(tabs, id);
+    resize_webviews(current_size, chrome, tabs, active, video_fullscreen);
+    persist_session(tabs, active, library);
+    Ok(())
+}
+
 fn update_visibility(tabs: &SharedTabs, active_id: u64) {
     // WebKit-Aufrufe erst ausführen, nachdem der RefCell-Borrow beendet ist.
     let views = {
