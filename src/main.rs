@@ -2081,20 +2081,44 @@ fn navigate_tab(
                 );
             }
             Err(err) => {
-                let html = search_error_html(&query, &err, &language);
-                let _ = view.load_html(&html);
-                if let Some(tab) = tabs.borrow_mut().iter_mut().find(|tab| tab.id == id) {
-                    tab.title = localized_text(&language, "search.tab_title");
-                    tab.url = query;
+                // NOVA Search is an optional local service. A missing server
+                // must never make the browser's address-bar search unusable.
+                // Fall back to DuckDuckGo while preserving the original query.
+                let mut fallback = match Url::parse("https://duckduckgo.com/") {
+                    Ok(url) => url,
+                    Err(parse_err) => {
+                        warn!("Could not construct search fallback URL: {parse_err}");
+                        return;
+                    }
+                };
+                fallback.query_pairs_mut().append_pair("q", &query);
+                match view.load_url(fallback.as_str()) {
+                    Ok(()) => {
+                        if let Some(tab) = tabs.borrow_mut().iter_mut().find(|tab| tab.id == id) {
+                            tab.title = format!("{} – Search", query);
+                            tab.url = fallback.to_string();
+                        }
+                        set_status(
+                            "NOVA Search offline · DuckDuckGo".to_string(),
+                            chrome,
+                            tabs,
+                            active,
+                            status,
+                        );
+                    }
+                    Err(load_err) => {
+                        let html = search_error_html(&query, &format!("{err}; fallback failed: {load_err}"), &language);
+                        let _ = view.load_html(&html);
+                        set_status(
+                            localized_text(&language, "status.search_unavailable"),
+                            chrome,
+                            tabs,
+                            active,
+                            status,
+                        );
+                    }
                 }
-                set_status(
-                    localized_text(&language, "status.search_unavailable"),
-                    chrome,
-                    tabs,
-                    active,
-                    status,
-                );
-                warn!("NOVA Search fehlgeschlagen: {err}");
+                warn!("NOVA Search failed; used web search fallback: {err}");
             }
         },
     }
