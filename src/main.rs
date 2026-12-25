@@ -4632,10 +4632,12 @@ fn main() -> wry::Result<()> {
 mod tests {
     use super::{
         AddressTarget, BrowserPrefs, HOME_URL, adblock_initialization_script, escape_html,
-        page_ipc_action_allowed, resolve_address, selected_filter_lists,
+        download_destination_from_candidates, page_ipc_action_allowed, resolve_address,
+        selected_filter_lists,
     };
     use adblock::{FilterSet, lists::ParseOptions};
     use serde_json::Value;
+    use std::path::Path;
 
     #[test]
     fn default_shield_includes_adguard_base_and_tracking_lists() {
