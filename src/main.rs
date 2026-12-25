@@ -1926,6 +1926,22 @@ fn sync_bookmark_bar(chrome: &SharedChrome, library: &SharedLibrary) {
     }
 }
 
+fn sync_home_pages(tabs: &SharedTabs, library: &SharedLibrary) {
+    let payload = library.lock().map(|data| data.home_payload()).unwrap_or(Value::Null);
+    let Ok(payload) = serde_json::to_string(&payload) else { return };
+    let views = {
+        let current = tabs.borrow();
+        current.iter()
+            .filter(|tab| tab.url == HOME_URL)
+            .map(|tab| Rc::clone(&tab.view))
+            .collect::<Vec<_>>()
+    };
+    let script = format!("window.novaHomeData && window.novaHomeData({payload});");
+    for view in views {
+        let _ = view.evaluate_script(&script);
+    }
+}
+
 fn sync_library_pages(tabs: &SharedTabs, library: &SharedLibrary) {
     let payload = library.lock().map(|data| data.ui_payload()).unwrap_or(Value::Null);
     let Ok(payload) = serde_json::to_string(&payload) else { return };
