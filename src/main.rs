@@ -2774,10 +2774,11 @@ fn make_page_view(
             }
         })
         ;
-    // Wry attaches every WebView's download handler to the shared WebContext.
-    // Register the same deterministic destination policy for every tab so
-    // every decide-destination callback agrees on one writable file path.
-    let builder = builder
+    // Wry's WebKit decide-destination signal stops after a handler returns
+    // true. Register NOVA's managed download policy only on the first page
+    // WebView; that handler owns the shared context's destination decision.
+    let builder = if id == 1 {
+        builder
         .with_download_started_handler({
             let download_library = Arc::clone(library);
             let download_tabs = Rc::clone(tabs);
@@ -2840,6 +2841,9 @@ fn make_page_view(
                 }
             }
         });
+    } else {
+        builder
+    };
     let builder = builder
         .with_navigation_handler(move |url| {
             let parsed = Url::parse(&url);
